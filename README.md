@@ -1,0 +1,39 @@
+# Nutriora — good food, tracked simply
+
+India-focused nutrition diary: Indian + international foods, branded products (Open Food Facts), homemade recipes, goals, history/trends, AI meal-photo and voice logging (always review-before-save), plus activity, intake/lab records, diet planner, avatar and portraits.
+
+```bash
+npm install
+npm run dev                 # web :5173 (Vite) + API :8787 (tsx)
+npm test                    # 38 tests: calculations, OFF mapping, search, auth, isolation, AI wiring (mocked upstreams)
+npm run build && npm start  # production: API serves dist/ on :8787
+```
+
+| Env var | Purpose |
+|---|---|
+| `ANTHROPIC_API_KEY` | meal photo, voice parsing, diet planner. Without it those features show a clear "not configured" error — nothing is simulated. |
+| `NUTRIORA_MODEL` | default `claude-sonnet-5-5` |
+| `OPENAI_API_KEY` | portrait image editing (`gpt-image-1`). Without it portraits report "not configured". |
+| `NUTRIORA_DATA` | data dir (default `server/data`: `db.json`, `portraits/`, `outbox.log`) |
+| `NUTRIORA_DEV_MAIL` | `1` = no email provider; confirm/reset links are written to `outbox.log` **and returned to the UI**. Default on outside production, off in production. |
+
+## Layout
+`src/domain` pure logic (nutrients, scaling, recipes, goals, target history, aggregation, wellness validators — shared by server and demo) · `src/data` catalogue + search + Open Food Facts mapping · `src/store` auth, browser-local nutrition store (per account/demo scope), wellness store (server vs in-memory demo) · `src/ui` screens · `src/three` login plate · `server/` accounts, wellness API, AI, OFF proxy.
+
+## Decisions (from reviewing leading trackers)
+- **Photo / voice / barcode are table stakes** (MyFitnessPal, Cronometer, Lose It all ship them, mostly behind paid tiers). Here they're free but **always** land in a review list: editable food, serving and quantity per item, confidence badges, "add a missed item", unresolved items block confirmation.
+- **Data provenance badges** (Cronometer separates verified from user-submitted data): *Reference data* / *Community data* / *Your entry* / *Recipe*, plus "—" and `*` completeness markers. Patterns ("often below target") only judge days where every logged food had data for that nutrient.
+- **Speed**: recent foods, copy-from-previous-day per meal, suggested meal by time, undo on delete.
+- **Diary entries snapshot nutrition** at log time; editing a recipe/food never rewrites history. **Targets are versioned by date**, so past days compare against the target that applied then.
+- **Browser speech API** for voice (no audio leaves the device or is stored; falls back to typing).
+- **Intake vs labs**: extra-intake records are never added to diary totals (no double counting); lab results are stored/displayed verbatim with no flags or interpretation.
+- Activity burn is shown **beside** intake, never added to the calorie target.
+- Goal estimates: adults only (18+), 1,200 kcal floor, "Other" uses a midpoint constant that is explained in the UI.
+- Light theme only (PRD: no dark mode). Desktop gets a two-column layout above 960 px.
+
+## Status vs the PRD
+| Verified in a real browser this session | Wiring tested with mocked upstream only | **Not done / needs you** |
+|---|---|---|
+| Sign-up → confirm link → sign-in → sign-out; demo isolation; manual logging; history/calendar; scan review & voice review flows; diet-plan streaming UI; menu (Esc/outside click); no horizontal overflow at 280 px and 200 % text on all screens; 3D plate renders | Anthropic calls (meal, voice, plan stream, credits/denial mapping, no retry), OpenAI portrait call, OFF search/barcode paths (OFF also hit live: barcode ✓, search ✓) | **Google sign-in** (button reports "not set up"); **real email delivery** (dev mailer only); portrait provider unverified against live OpenAI; real-model accuracy of food recognition; screen-reader pass; camera barcode scanning; nutrition cloud sync; Strava/Nike |
+
+**Food data is approximate** (157 hand-compiled rows in IFCT/USDA style, many micronutrients blank) — replace with licensed IFCT/USDA data via `buildCatalog()` before real use. Server storage is a JSON file (single process); swap `server/db.ts` for a real database before multi-instance deployment.
