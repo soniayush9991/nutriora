@@ -34,7 +34,9 @@ async function complete(cfg: AiConfig, system: string, content: unknown[], maxTo
   return (j.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('');
 }
 
-const catalogList = () => CATALOG.map((f) => `${f.id}: ${f.name} [${f.unit}]`).join('\n');
+let catalogCache = '';
+/** Catalogue sent to the model so it can only pick real ids (basics + INDB dishes). Built once. */
+const catalogList = () => (catalogCache ||= CATALOG.map((f) => `${f.id}: ${f.name}${f.unit === 'ml' ? ' [ml]' : ''}`).join('\n'));
 const confidence = (c: unknown) => (c === 'high' || c === 'medium' ? c : 'low');
 
 export async function analyzeMeal(cfg: AiConfig, image: string, mediaType: string) {
@@ -161,4 +163,47 @@ Rules:
     return [{ testName, value, unit, refLow: fin(it.refLow), refHigh: fin(it.refHigh), date: isDate(it.date) ? it.date : null }];
   });
   return { items, reportDate: isDate(j.reportDate) ? j.reportDate : null };
+}
+
+export interface LabelExtract {
+  productName: string | null; brand: string | null; barcode: string | null;
+  unit: 'g' | 'ml'; basisAmount: number; servingSize: number | null;
+  nutrients: Record<string, number>; notes: string[];
+}
+const LABEL_FIELDS: Record<string, [string, number]> = { // model field → [our key, max sane value per 100 g/ml]
+  kcal: ['kcal', 950], protein_g: ['protein', 100], carbs_g: ['carbs', 100], fat_g: ['fat', 100], fibre_g: ['fiber', 100], sugar_g: ['sugar', 100],
+  sodium_mg: ['sodium', 40000], potassium_mg: ['potassium', 20000], calcium_mg: ['calcium', 20000], iron_mg: ['iron', 500], magnesium_mg: ['magnesium', 5000], zinc_mg: ['zinc', 500],
+  vitA_ug: ['vitA', 100000], vitC_mg: ['vitC', 20000], vitD_ug: ['vitD', 2000], vitE_mg: ['vitE', 2000], vitK_ug: ['vitK', 10000],
+  b1_mg: ['b1', 500], b2_mg: ['b2', 500], b3_mg: ['b3', 2000], b5_mg: ['b5', 2000], b6_mg: ['b6', 500], b7_ug: ['b7', 100000], b9_ug: ['b9', 100000], b12_ug: ['b12', 10000],
+};
+/** Reads the nutrition panel on a pack. Values come back exactly as printed for ONE column; the user reviews before saving. */
+export async function extractLabel(cfg: AiConfig, data: string, mediaType: string): Promise<LabelExtract> {
+  const system = `You read the nutrition information panel on food packaging (often Indian FSSAI labels with "per 100 g" and "per serve" columns). Reply with ONLY JSON:
+{"productName": string|null, "brand": string|null, "barcode": string|null, "unit": "g"|"ml", "basis": "per100"|"perServing", "basisAmount": number, "servingSize": number|null,
+ "nutrients": {"kcal": number|null, "energy_kj": number|null, "protein_g": number|null, "carbs_g": number|null, "fat_g": number|null, "fibre_g": number|null, "sugar_g": number|null, "salt_g": number|null, "sodium_mg": number|null, "potassium_mg": number|null, "calcium_mg": number|null, "iron_mg": number|null, "magnesium_mg": number|null, "zinc_mg": number|null, "vitA_ug": number|null, "vitC_mg": number|null, "vitD_ug": number|null, "vitE_mg": number|null, "vitK_ug": number|null, "b1_mg": number|null, "b2_mg": number|null, "b3_mg": number|null, "b5_mg": number|null, "b6_mg": number|null, "b7_ug": number|null, "b9_ug": number|null, "b12_ug": number|null},
+ "notes": [string]}
+Rules:
+- Prefer the "per 100 g" / "per 100 ml" column (basis "per100", basisAmount 100). Only if there is none, use the per-serve column with basisAmount = the serving size in g or ml.
+- servingSize = the printed serving size in g/ml if shown, else null. unit = "ml" for drinks labelled per 100 ml.
+- Copy numbers exactly as printed. Convert only units (e.g. sodium printed in g → mg; vitamins printed in mg/mcg → the unit asked). Total sugars, not added sugars, go in sugar_g; mention added sugars in notes.
+- If energy is only printed in kJ, put it in energy_kj and leave kcal null.
+- Use null for anything not printed or not readable. Never guess, estimate or calculate missing nutrients.
+- productName/brand only if clearly printed; barcode only if the digits are fully legible.
+- If the image is not a nutrition panel, return all nulls and a note saying so.`;
+  const text = await complete(cfg, system, [{ type: 'image', source: { type: 'base64', media_type: mediaType, data } }, { type: 'text', text: 'Read this nutrition label. JSON only.' }], 1500);
+  const j = extractJson(text);
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const unit: 'g' | 'ml' = j.unit === 'ml' ? 'ml' : 'g';
+  const basisAmount = num(j.basisAmount) && j.basisAmount <= 2000 ? j.basisAmount : 100;
+  const nu = j.nutrients ?? {}; const out: Record<string, number> = {}; const notes: string[] = (Array.isArray(j.notes) ? j.notes : []).map((n: unknown) => String(n).slice(0, 200)).slice(0, 6);
+  for (const [field, [key, max]] of Object.entries(LABEL_FIELDS)) {
+    const v = num(nu[field]); if (v === null) continue;
+    if ((v * 100) / basisAmount > max) { notes.push(`Ignored an implausible ${key} value (${v}) — please check it on the pack.`); continue; }
+    out[key] = v;
+  }
+  if (out.kcal === undefined && num(nu.energy_kj) !== null) { out.kcal = Math.round((nu.energy_kj / 4.184) * 10) / 10; notes.push('Calories converted from kJ (÷ 4.184).'); }
+  if (out.sodium === undefined && num(nu.salt_g) !== null) { out.sodium = Math.round((nu.salt_g / 2.5) * 1000); notes.push('Sodium calculated from salt (salt ÷ 2.5).'); }
+  const barcode = typeof j.barcode === 'string' && /^\d{8,14}$/.test(j.barcode) ? j.barcode : null;
+  const str = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+  return { productName: str(j.productName, 100), brand: str(j.brand, 60), barcode, unit, basisAmount, servingSize: num(j.servingSize) && j.servingSize <= 2000 ? j.servingSize : null, nutrients: out, notes };
 }

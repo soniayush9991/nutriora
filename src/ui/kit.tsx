@@ -3,8 +3,8 @@ import { NUTRIENT, type NutrientKey } from '../domain/nutrients';
 import { num } from '../domain/format';
 import type { FoodCategory, MealType } from '../domain/types';
 
-export const BRAND = 'Aahar';
-export const TAGLINE = 'Your daily nourishment';
+export const BRAND = 'Nutriora';
+export const TAGLINE = 'Good food, tracked simply';
 export const MEAL_LABEL: Record<MealType, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks' };
 export const MEAL_EMOJI: Record<MealType, string> = { breakfast: '🥣', lunch: '🍛', snack: '🥜', dinner: '🍲' };
 export const CAT_EMOJI: Record<FoodCategory, string> = { indian: '🍛', grain: '🌾', pulse: '🫘', vegetable: '🥦', fruit: '🍎', dairy: '🥛', meat_egg_fish: '🍳', nuts_seeds: '🥜', international: '🍝', packaged: '🍪', beverage: '🥤' };

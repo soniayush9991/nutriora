@@ -40,7 +40,7 @@ export function ReviewPanel({ rows, setRows, kind, confirmLabel, onConfirm }: {
   const dateOk = isValidDateKey(date) && date <= todayKey();
   return (
     <div className="stack-lg">
-      <Notice kind="warn"><b>{kind === 'photo' ? 'AI estimate — not exact.' : 'Please check these matches.'}</b> {kind === 'photo' ? 'Foods and portions are guesses from the photo; nutrition comes from the Aahar catalogue. Correct anything that looks wrong.' : 'Portions you didn’t say stay blank until you fill them in. Nothing is logged until you confirm.'}</Notice>
+      <Notice kind="warn"><b>{kind === 'photo' ? 'AI estimate — not exact.' : 'Please check these matches.'}</b> {kind === 'photo' ? 'Foods and portions are guesses from the photo; nutrition comes from the Nutriora catalogue. Correct anything that looks wrong.' : 'Portions you didn’t say stay blank until you fill them in. Nothing is logged until you confirm.'}</Notice>
       {rows.length === 0 && <Notice kind="info">Nothing was detected. Add items yourself below.</Notice>}
       <ul className="list">
         {rows.map((r, i) => {

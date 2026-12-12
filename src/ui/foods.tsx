@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { CATALOG_BY_ID, CATEGORY_LABELS } from '../data/foods';
+import { CATALOG, CATALOG_BY_ID, CATEGORY_LABELS } from '../data/foods';
+const CATALOG_COUNT = CATALOG.length;
 import { searchFoods } from '../data/search';
 import { recipeAsFood, scale, validateQuantity } from '../domain/calc';
 import { num, nutrientText } from '../domain/format';
 import { NUTRIENTS, NUTRIENT_KEYS, type NutrientKey } from '../domain/nutrients';
 import { MEALS, type FoodCategory, type FoodItem, type FoodLog, type MealType, type NutrientMap, type Unit } from '../domain/types';
-import { api, errMsg } from '../store/api';
+import { ApiError, api, errMsg } from '../store/api';
+import { useAuth } from '../store/auth';
+import { readNutritionLabel } from '../ai/client';
 import { useNutri } from '../store/local';
 import { CAT_EMOJI, ConfirmDialog, Dialog, Empty, Field, Icon, MEAL_LABEL, Notice, Seg, Spinner, Tabs, suggestedMeal, useToast } from './kit';
 
-const SOURCE_LABEL = { catalog: 'Reference data', off: 'Community data', label: 'Your entry', recipe: 'Recipe' } as const;
-export const SourceBadge = ({ s }: { s: FoodItem['source'] }) => <span className={`pill ${s === 'off' ? 'amber' : s === 'catalog' ? '' : 'berry'}`}>{SOURCE_LABEL[s]}</span>;
+const SOURCE_LABEL = { catalog: 'Nutriora estimate', indb: 'INDB', off: 'Open Food Facts', label: 'Your entry', recipe: 'Recipe' } as const;
+export const SourceBadge = ({ s }: { s: FoodItem['source'] }) => <span className={`pill ${s === 'off' ? 'amber' : s === 'catalog' ? 'grey' : s === 'indb' ? '' : 'berry'}`} title={s === 'indb' ? 'Indian Nutrient Databank (published, CC BY 4.0)' : s === 'catalog' ? 'Approximate value compiled by Nutriora' : undefined}>{SOURCE_LABEL[s]}</span>;
 
 /** Rebuild a food from a diary entry's snapshot (keeps historical nutrition) while offering current serving choices. */
 export function foodFromLog(l: FoodLog, current?: FoodItem): FoodItem {
@@ -79,30 +82,66 @@ export function ServingDialog({ food, initial, submitLabel, hideMeal, notice, on
 }
 
 // ───────── missing food: label entry ─────────
-export function LabelDialog({ initial, onSaved, onClose }: { initial?: FoodItem; onSaved: (f: FoodItem) => void; onClose: () => void }) {
+export function LabelDialog({ initial, onSaved, onClose, startScan, barcode: initialBarcode }: { initial?: FoodItem; onSaved: (f: FoodItem) => void; onClose: () => void; startScan?: boolean; barcode?: string }) {
+  const { isDemo } = useAuth();
+  const [barcode, setBarcode] = useState(initial?.barcode ?? initialBarcode ?? ''); const [serve, setServe] = useState<number | null>(null);
+  const [scan, setScan] = useState<{ status: 'idle' | 'reading' | 'done' | 'error'; msg?: string; notes?: string[] }>({ status: 'idle' });
+  const fileRef = useRef<HTMLInputElement>(null); const camRef = useRef<HTMLInputElement>(null); const ctl = useRef<AbortController | null>(null);
+  useEffect(() => { if (startScan && !isDemo) camRef.current?.click(); return () => ctl.current?.abort(); }, [startScan, isDemo]);
   const [name, setName] = useState(initial?.name ?? ''); const [brand, setBrand] = useState(initial?.brand ?? '');
   const [amount, setAmount] = useState(initial ? '100' : ''); const [unit, setUnit] = useState<Unit>(initial?.unit ?? 'g');
   const [vals, setVals] = useState<Partial<Record<NutrientKey, string>>>(() => Object.fromEntries(Object.entries(initial?.per100 ?? {}).map(([k, v]) => [k, String(Math.round((v as number) * 1000) / 1000)])));
   const [touched, setTouched] = useState(false); const [more, setMore] = useState(false);
+  const readLabel = async (file?: File) => {
+    if (!file) return; setScan({ status: 'reading' }); ctl.current = new AbortController();
+    try {
+      const r = await readNutritionLabel(file, ctl.current.signal);
+      const found = Object.keys(r.nutrients).length;
+      if (!found) { setScan({ status: 'error', msg: 'No nutrition values could be read. Try a sharper, well-lit photo of the panel, or type the values in.', notes: r.notes }); return; }
+      if (r.productName && !name.trim()) setName(r.productName);
+      if (r.brand && !brand.trim()) setBrand(r.brand);
+      if (r.barcode && !barcode) setBarcode(r.barcode);
+      setAmount(String(r.basisAmount)); setUnit(r.unit); setServe(r.servingSize && r.basisAmount === 100 ? r.servingSize : null);
+      setVals(Object.fromEntries(Object.entries(r.nutrients).map(([k, v]) => [k, String(v)])));
+      if (Object.keys(r.nutrients).some((k) => !['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium'].includes(k))) setMore(true);
+      setScan({ status: 'done', msg: `Read ${found} value${found === 1 ? '' : 's'} for ${r.basisAmount} ${r.unit}. Check every number against the pack before saving.`, notes: r.notes });
+    } catch (e) { if ((e as Error).name === 'AbortError') return; setScan({ status: 'error', msg: errMsg(e) }); }
+  };
   const a = Number(amount);
   const errs: Record<string, string> = {};
   if (!name.trim()) errs.name = 'Enter the food name.';
   if (!(a > 0) || !Number.isFinite(a)) errs.amount = 'Enter the amount the label values are for (more than 0).';
   for (const n of NUTRIENTS) { const s = vals[n.key]; if (s !== undefined && s.trim() !== '' && !(Number.isFinite(Number(s)) && Number(s) >= 0)) errs[n.key] = 'Use a number, 0 or more — or leave blank.'; }
   if (!vals.kcal || vals.kcal.trim() === '') errs.kcal = 'Calories are required.';
+  if (barcode && !/^\d{8,14}$/.test(barcode)) errs.barcode = 'Barcodes are 8–14 digits.';
   const valid = Object.keys(errs).length === 0;
   const save = (e: FormEvent) => {
     e.preventDefault(); setTouched(true); if (!valid) return;
     const per100: NutrientMap = {};
     for (const k of NUTRIENT_KEYS) { const s = vals[k]; if (s !== undefined && s.trim() !== '') per100[k] = Math.round(((Number(s) * 100) / a) * 1000) / 1000; } // blank stays unknown
-    onSaved({ id: initial?.id ?? `label:${crypto.randomUUID()}`, name: name.trim(), brand: brand.trim() || undefined, source: 'label', unit, per100, servings: [{ id: 'serving', label: `1 label serving (${num(a)} ${unit})`, amount: a }, { id: 'u100', label: `100 ${unit}`, amount: 100 }, { id: 'unit', label: `1 ${unit}`, amount: 1 }] });
+    const extra = serve && serve !== a ? [{ id: 'serve', label: `1 serve (${num(serve)} ${unit})`, amount: serve }] : [];
+    onSaved({ id: initial?.id ?? `label:${crypto.randomUUID()}`, name: name.trim(), brand: brand.trim() || undefined, barcode: /^\d{8,14}$/.test(barcode) ? barcode : undefined, source: 'label', unit, per100, servings: [...extra, ...(a === 100 ? [] : [{ id: 'serving', label: `1 label serving (${num(a)} ${unit})`, amount: a }]), { id: 'u100', label: `100 ${unit}`, amount: 100 }, { id: 'unit', label: `1 ${unit}`, amount: 1 }] });
   };
   const show = (k: string) => (touched ? errs[k] : undefined);
   return (
     <Dialog title={initial ? 'Edit saved food' : 'Add a missing food'} description={initial ? 'Values below are per 100 units.' : 'Copy the values printed on the label for the amount shown. Leave anything unavailable blank — blank is not treated as zero.'} onClose={onClose}>
       <form className="stack-lg" onSubmit={save} noValidate>
+        {!initial && (
+          <section className="glass card tight">
+            <div className="row nowrap" style={{ gap: 8 }}><span style={{ color: 'var(--green)' }}><Icon name="scan" size={22} /></span><h3>Scan the nutrition label</h3></div>
+            {isDemo ? <p className="small muted">Reading labels uses AI, which needs a real account. You can still type the values below.</p> : <>
+              <p className="small muted">Photograph the nutrition panel on the back of the pack. We’ll fill in the values for you to check.</p>
+              <input ref={camRef} hidden type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => { void readLabel(e.target.files?.[0]); e.target.value = ''; }} />
+              <input ref={fileRef} hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => { void readLabel(e.target.files?.[0]); e.target.value = ''; }} />
+              <div className="row"><button type="button" className="btn primary sm" disabled={scan.status === 'reading'} onClick={() => camRef.current?.click()}><Icon name="camera" size={16} /> Take photo</button><button type="button" className="btn secondary sm" disabled={scan.status === 'reading'} onClick={() => fileRef.current?.click()}><Icon name="image" size={16} /> Choose photo</button></div>
+              {scan.status === 'reading' && <Spinner label="Reading the label…" />}
+              {scan.status === 'done' && <Notice kind="warn">{scan.msg}{scan.notes?.length ? <ul className="small" style={{ margin: '4px 0 0', paddingLeft: 18 }}>{scan.notes.map((n) => <li key={n}>{n}</li>)}</ul> : null}</Notice>}
+              {scan.status === 'error' && <Notice kind="error">{scan.msg}</Notice>}
+            </>}
+          </section>)}
         <Field label="Food name (required)" error={show('name')}>{(p) => <input {...p} className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />}</Field>
         <Field label="Brand (optional)">{(p) => <input {...p} className="input" value={brand} onChange={(e) => setBrand(e.target.value)} />}</Field>
+        <Field label="Barcode (optional)" hint="Saving it lets you find this product by typing or scanning the barcode next time." error={barcode && !/^\d{8,14}$/.test(barcode) ? 'Barcodes are 8–14 digits.' : null}>{(p) => <input {...p} className="input" inputMode="numeric" value={barcode} onChange={(e) => setBarcode(e.target.value.replace(/\s/g, ''))} />}</Field>
         <div className="grid2">
           <Field label={initial ? 'Values are per' : 'Label amount (required)'} error={show('amount')}>{(p) => <input {...p} className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} readOnly={!!initial} />}</Field>
           <Field label="Unit">{(p) => <select {...p} className="input" value={unit} onChange={(e) => setUnit(e.target.value as Unit)} disabled={!!initial}><option value="g">g</option><option value="ml">ml</option></select>}</Field>
@@ -130,7 +169,7 @@ export function FoodRow({ f, onClick, end }: { f: FoodItem; onClick: () => void;
     <li><div className="item-btn glass" style={{ padding: 8, paddingRight: 10 }}>
       <button onClick={onClick} className="row nowrap grow" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', minHeight: 56, gap: 12 }} aria-label={`${f.name}, ${per === undefined ? 'calories unknown' : `${Math.round(per)} kcal ${perLabel}`}`}>
         <span className="thumb sm" aria-hidden="true">{foodEmoji(f)}</span>
-        <span className="item-main"><b>{f.name}</b><span className="small muted">{[f.brand, f.category ? CATEGORY_LABELS[f.category] : null, f.barcode].filter(Boolean).join(' · ') || SOURCE_LABEL[f.source]}</span>{f.source !== 'catalog' && <span><SourceBadge s={f.source} /></span>}</span>
+        <span className="item-main"><b>{f.name}</b><span className="small muted">{[f.brand, f.category ? CATEGORY_LABELS[f.category] : null, f.barcode].filter(Boolean).join(' · ') || SOURCE_LABEL[f.source]}</span><span><SourceBadge s={f.source} /></span></span>
         <span className="item-end small" style={{ fontWeight: 800 }}>{per === undefined ? '—' : `${num(per)} kcal`}<small>{perLabel}</small></span>
       </button>
       <button className="icon-btn add" onClick={onClick} aria-label={`Add ${f.name}`}><Icon name="plus" size={18} /></button>
@@ -140,17 +179,18 @@ export function FoodRow({ f, onClick, end }: { f: FoodItem; onClick: () => void;
 
 // ───────── picker ─────────
 type Tab = 'everyday' | 'brands' | 'mine';
+type LabelOpen = { initial?: FoodItem; startScan?: boolean; barcode?: string };
 export function FoodPicker({ onPick, initialQuery = '', autoFocus, allowRecipes = true, onRecipes }: { onPick: (f: FoodItem) => void; initialQuery?: string; autoFocus?: boolean; allowRecipes?: boolean; onRecipes?: () => void }) {
-  const [tab, setTab] = useState<Tab>('everyday'); const [label, setLabel] = useState<FoodItem | 'new' | null>(null);
+  const [tab, setTab] = useState<Tab>('everyday'); const [label, setLabel] = useState<LabelOpen | null>(null);
   const { upsertFood } = useNutri(); const toast = useToast();
   return (
     <div className="stack-lg">
-      <Tabs label="Search mode" value={tab} onChange={setTab} options={[{ id: 'everyday', label: 'Everyday' }, { id: 'brands', label: 'Brands & imports' }, { id: 'mine', label: 'My foods' }]} />
+      <Tabs label="Search mode" value={tab} onChange={setTab} options={[{ id: 'everyday', label: 'Everyday' }, { id: 'brands', label: 'Packaged' }, { id: 'mine', label: 'My foods' }]} />
       {tab === 'everyday' && <Everyday onPick={onPick} initialQuery={initialQuery} autoFocus={autoFocus} />}
-      {tab === 'brands' && <Brands onPick={onPick} onManual={() => setLabel('new')} />}
-      {tab === 'mine' && <MyFoods onPick={onPick} allowRecipes={allowRecipes} onRecipes={onRecipes} onEdit={(f) => setLabel(f)} />}
-      <button className="btn secondary" onClick={() => setLabel('new')}><Icon name="plus" size={18} /> Add a missing food</button>
-      {label && <LabelDialog initial={label === 'new' ? undefined : label} onClose={() => setLabel(null)} onSaved={(f) => { upsertFood(f); setLabel(null); toast.show(`${f.name} saved`); if (label === 'new') onPick(f); }} />}
+      {tab === 'brands' && <Brands onPick={onPick} onLabel={(o) => setLabel(o)} />}
+      {tab === 'mine' && <MyFoods onPick={onPick} allowRecipes={allowRecipes} onRecipes={onRecipes} onEdit={(f) => setLabel({ initial: f })} />}
+      <button className="btn secondary" onClick={() => setLabel({})}><Icon name="plus" size={18} /> Add a missing food</button>
+      {label && <LabelDialog initial={label.initial} startScan={label.startScan} barcode={label.barcode} onClose={() => setLabel(null)} onSaved={(f) => { const isNew = !label.initial; upsertFood(f); setLabel(null); toast.show(`${f.name} saved to My foods`); if (isNew) onPick(f); }} />}
     </div>
   );
 }
@@ -181,7 +221,7 @@ function Everyday({ onPick, initialQuery, autoFocus }: { onPick: (f: FoodItem) =
         <button className="cat-tile glass" aria-pressed={cat === 'all'} onClick={() => setCat('all')}><span className="em" aria-hidden="true">🍽️</span>All</button>
         {(Object.keys(CATEGORY_LABELS) as FoodCategory[]).map((c) => <button key={c} className="cat-tile glass" aria-pressed={cat === c} onClick={() => setCat(c)}><span className="em" aria-hidden="true">{CAT_EMOJI[c]}</span>{CATEGORY_LABELS[c]}</button>)}
       </div>
-      <h3 className="muted small" aria-live="polite">{showRecents ? 'Recently logged' : `${list.length} match${list.length === 1 ? '' : 'es'}${sort !== 'relevance' ? ` · sorted by ${sort === 'protein' ? 'most protein' : 'fewest calories'} per 100 g` : ''}`}</h3>
+      <h3 className="muted small" aria-live="polite">{showRecents ? 'Recently logged' : !dq.trim() ? `Browse ${cat === 'all' ? 'all foods' : CATEGORY_LABELS[cat].toLowerCase()} — type to search ${CATALOG_COUNT.toLocaleString('en-IN')} foods` : `${list.length >= 80 ? 'Top 80' : list.length} match${list.length === 1 ? '' : 'es'}${sort !== 'relevance' ? ` · sorted by ${sort === 'protein' ? 'most protein' : 'fewest calories'} per 100 g` : ''}`}</h3>
       <ul className="list">{list.map((f) => <FoodRow key={f.id} f={f} onClick={() => onPick(f)} />)}</ul>
       {list.length === 0 && <Empty icon="search" title="No matching foods" text="Check the spelling, try another category, or search Brands & imports." />}
       {sortOpen && <Dialog title="Sort foods" onClose={() => setSortOpen(false)}>
@@ -192,35 +232,92 @@ function Everyday({ onPick, initialQuery, autoFocus }: { onPick: (f: FoodItem) =
   );
 }
 
-function Brands({ onPick, onManual }: { onPick: (f: FoodItem) => void; onManual: () => void }) {
-  const [q, setQ] = useState(''); const [worldwide, setWorldwide] = useState(false);
-  const [state, setState] = useState<{ status: 'idle' | 'loading' | 'done' | 'error'; items: FoodItem[]; page: number; more: boolean; error?: string; asked?: string }>({ status: 'idle', items: [], page: 1, more: false });
-  const run = async (page: number, append: boolean) => {
-    const term = q.trim(); if (term.length < 2) return;
-    setState((s) => ({ ...s, status: 'loading', error: undefined, asked: term }));
+function Brands({ onPick, onLabel }: { onPick: (f: FoodItem) => void; onLabel: (o: LabelOpen) => void }) {
+  const { state } = useNutri();
+  const [q, setQ] = useState(''); const [worldwide, setWorldwide] = useState(false); const [scanning, setScanning] = useState(false);
+  const [st, setSt] = useState<{ status: 'idle' | 'loading' | 'done' | 'error'; items: FoodItem[]; page: number; more: boolean; error?: string; asked?: string; widened?: boolean; missingBarcode?: string }>({ status: 'idle', items: [], page: 1, more: false });
+  const run = async (term0: string, page: number, append: boolean, ww = worldwide) => {
+    const term = term0.trim(); if (term.length < 2) return;
+    setSt((s) => ({ ...s, status: 'loading', error: undefined, asked: term, missingBarcode: undefined }));
     try {
-      if (/^\d{8,14}$/.test(term)) { const r = await api<{ product: FoodItem }>(`/api/off/barcode/${term}`); setState({ status: 'done', items: [r.product], page: 1, more: false, asked: term }); return; }
-      const r = await api<{ products: FoodItem[]; hasMore: boolean }>(`/api/off/search?q=${encodeURIComponent(term)}&page=${page}&worldwide=${worldwide ? 1 : 0}`);
-      setState((s) => ({ status: 'done', items: append ? [...s.items, ...r.products.filter((p) => !s.items.some((x) => x.id === p.id))] : r.products, page, more: r.hasMore, asked: term }));
-    } catch (e) { setState((s) => ({ ...s, status: 'error', items: append ? s.items : [], error: errMsg(e) })); }
+      if (/^\d{8,14}$/.test(term)) {
+        const mine = state.savedFoods.find((f) => f.barcode === term); // your own label entries first
+        if (mine) { setSt({ status: 'done', items: [mine], page: 1, more: false, asked: term }); return; }
+        try { const r = await api<{ product: FoodItem }>(`/api/off/barcode/${term}`); setSt({ status: 'done', items: [r.product], page: 1, more: false, asked: term }); }
+        catch (e) { if (e instanceof ApiError && e.status === 404) setSt({ status: 'done', items: [], page: 1, more: false, asked: term, missingBarcode: term }); else throw e; }
+        return;
+      }
+      const get = (w: boolean) => api<{ products: FoodItem[]; hasMore: boolean }>(`/api/off/search?q=${encodeURIComponent(term)}&page=${page}&worldwide=${w ? 1 : 0}`);
+      let r = await get(ww); let widened = false;
+      if (!ww && !append && r.products.length === 0) { r = await get(true); widened = true; } // few Indian listings: widen automatically, and say so
+      const local = !append ? state.savedFoods.filter((f) => f.source === 'off' || f.source === 'label').filter((f) => `${f.name} ${f.brand ?? ''}`.toLowerCase().includes(term.toLowerCase())) : [];
+      setSt((s) => ({ status: 'done', items: append ? [...s.items, ...r.products.filter((p) => !s.items.some((x) => x.id === p.id))] : [...local, ...r.products.filter((p) => !local.some((x) => x.id === p.id))], page, more: r.hasMore, asked: term, widened }));
+    } catch (e) { setSt((s) => ({ ...s, status: 'error', items: append ? s.items : [], error: errMsg(e) })); }
   };
-  const submit = (e: FormEvent) => { e.preventDefault(); void run(1, false); };
+  const submit = (e: FormEvent) => { e.preventDefault(); void run(q, 1, false); };
   return (
     <div className="stack-lg">
+      <section className="glass card">
+        <h2>Packaged food not listed?</h2>
+        <p className="small muted">Most Indian brands aren’t in any open database yet. Scan the pack instead — it’s saved to My foods for next time.</p>
+        <div className="grid2">
+          <button className="btn primary" onClick={() => onLabel({ startScan: true })} aria-label="Scan the nutrition label on the pack"><Icon name="scan" size={18} /> Scan label</button>
+          <button className="btn secondary" onClick={() => setScanning(true)}><Icon name="list" size={18} /> Scan barcode</button>
+        </div>
+      </section>
       <form className="stack" onSubmit={submit}>
-        <Field label="Brand, product or barcode" hint="You can type a barcode number (8–14 digits).">{(p) => <input {...p} className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Amul, Parle-G, 8901058852523" />}</Field>
-        <label className="check"><input type="checkbox" checked={worldwide} onChange={(e) => setWorldwide(e.target.checked)} /><span>Search the worldwide catalogue{worldwide && <span className="hint" style={{ display: 'block' }}>Worldwide listings do not guarantee a product is sold in India.</span>}</span></label>
-        <button className="btn primary" type="submit" disabled={state.status === 'loading' || q.trim().length < 2}>{state.status === 'loading' ? 'Searching…' : 'Search'}</button>
+        <Field label="Brand, product or barcode" hint="Type a product name, a brand, or the 8–14 digit barcode.">{(p) => <span className="input-wrap"><Icon name="search" size={20} /><input {...p} className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Amul, Parle-G, 8901058852523" /></span>}</Field>
+        <label className="check"><input type="checkbox" checked={worldwide} onChange={(e) => setWorldwide(e.target.checked)} /><span>Search the worldwide catalogue{worldwide && <span className="hint" style={{ display: 'block' }}>Worldwide listings don’t guarantee a product is sold in India.</span>}</span></label>
+        <button className="btn secondary" type="submit" disabled={st.status === 'loading' || q.trim().length < 2}>{st.status === 'loading' ? 'Searching…' : 'Search'}</button>
       </form>
-      <Notice kind="info">Product data comes from Open Food Facts, a community database. It is not guaranteed to be complete, current or available in India — check against the pack.</Notice>
-      {state.status === 'loading' && <Spinner label="Searching products…" />}
-      {state.status === 'idle' && <Empty icon="search" title="Search a brand, product name or barcode" />}
-      {state.status === 'error' && <Notice kind="error"><b>{state.error}</b> Your search “{state.asked}” is kept. <div className="row" style={{ marginTop: 8 }}><button className="btn secondary sm" onClick={() => run(1, false)}>Try again</button><button className="btn secondary sm" onClick={onManual}>Enter label values</button></div></Notice>}
-      {state.status === 'done' && state.items.length === 0 && <Empty icon="search" title="No matching products" text={`Nothing found for “${state.asked}”. Try fewer words, tick the worldwide catalogue, or enter the label values yourself.`} action={<button className="btn secondary" onClick={onManual}>Add a missing food</button>} />}
-      <ul className="list">{state.items.map((f) => <FoodRow key={f.id} f={f} onClick={() => onPick(f)} />)}</ul>
-      {state.more && state.status === 'done' && <button className="btn secondary" onClick={() => run(state.page + 1, true)}>More products</button>}
-      {state.items.length > 0 && <p className="tiny muted">Source: <a href="https://world.openfoodfacts.org" target="_blank" rel="noreferrer">Open Food Facts</a> contributors (ODbL).</p>}
+      {st.status === 'loading' && <Spinner label="Searching products…" />}
+      {st.status === 'error' && <Notice kind="error"><b>{st.error}</b> Your search “{st.asked}” is kept. <div className="row" style={{ marginTop: 8 }}><button className="btn secondary sm" onClick={() => run(st.asked ?? q, 1, false)}>Try again</button><button className="btn secondary sm" onClick={() => onLabel({ startScan: true })}>Scan the label instead</button></div></Notice>}
+      {st.status === 'done' && st.widened && st.items.length > 0 && <Notice kind="info">No India-listed products matched, so these are from the worldwide catalogue. Check that the product and pack match yours.</Notice>}
+      {st.status === 'done' && st.items.length === 0 && (st.missingBarcode
+        ? <Empty icon="scan" title="We don’t know this barcode yet" text={`No product with usable nutrition data was found for ${st.missingBarcode}. Scan its label once and it’ll be found by this barcode from then on.`} action={<button className="btn primary" onClick={() => onLabel({ startScan: true, barcode: st.missingBarcode })}><Icon name="scan" size={18} /> Scan the label</button>} />
+        : <Empty icon="search" title="No matching products" text={`Nothing found for “${st.asked}”. Try the brand name alone, or scan the pack’s nutrition label.`} action={<button className="btn primary" onClick={() => onLabel({ startScan: true })} aria-label="Scan the nutrition label on the pack"><Icon name="scan" size={18} /> Scan label</button>} />)}
+      <ul className="list">{st.items.map((f) => <FoodRow key={f.id} f={f} onClick={() => onPick(f)} />)}</ul>
+      {st.more && st.status === 'done' && <button className="btn secondary" onClick={() => run(st.asked ?? q, st.page + 1, true, st.widened || worldwide)}>More products</button>}
+      {st.items.some((f) => f.source === 'off') && <p className="tiny muted">Product data from <a href="https://world.openfoodfacts.org" target="_blank" rel="noreferrer">Open Food Facts</a> contributors (ODbL) — community data; check it against the pack.</p>}
+      {scanning && <BarcodeScanner onClose={() => setScanning(false)} onCode={(code) => { setScanning(false); setQ(code); void run(code, 1, false); }} />}
     </div>
+  );
+}
+
+/** Live camera barcode scanning where the browser supports it (Chrome/Edge on Android, recent desktop Chrome). Falls back to typing. */
+function BarcodeScanner({ onCode, onClose }: { onCode: (code: string) => void; onClose: () => void }) {
+  const video = useRef<HTMLVideoElement>(null); const [err, setErr] = useState<string | null>(null); const [typed, setTyped] = useState('');
+  const Detector = typeof window !== 'undefined' ? (window as any).BarcodeDetector : undefined;
+  useEffect(() => {
+    if (!Detector) { setErr('This browser can’t read barcodes from the camera. Type the digits printed under the barcode instead.'); return; }
+    let stream: MediaStream | null = null; let raf = 0; let live = true;
+    (async () => {
+      try {
+        const det = new Detector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        if (!live || !video.current) return;
+        video.current.srcObject = stream; await video.current.play();
+        const tick = async () => {
+          if (!live || !video.current) return;
+          try { const codes = await det.detect(video.current); const c = codes.find((x: any) => /^\d{8,14}$/.test(x.rawValue)); if (c) { onCode(c.rawValue); return; } } catch { /* keep trying */ }
+          raf = requestAnimationFrame(() => { void tick(); });
+        };
+        void tick();
+      } catch (e) {
+        setErr((e as Error).name === 'NotAllowedError' ? 'Camera access was blocked. Allow it in your browser settings, or type the barcode digits below.' : 'Couldn’t start the camera. Type the barcode digits below instead.');
+      }
+    })();
+    return () => { live = false; cancelAnimationFrame(raf); stream?.getTracks().forEach((t) => t.stop()); };
+  }, [Detector, onCode]);
+  return (
+    <Dialog title="Scan a barcode" description="Point your camera at the barcode on the pack." onClose={onClose}>
+      {!err && <div className="frame" style={{ aspectRatio: '4 / 3', background: '#000' }}><video ref={video} muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} aria-label="Camera preview" /><span className="corner c1" /><span className="corner c2" /><span className="corner c3" /><span className="corner c4" /></div>}
+      {err && <Notice kind="info">{err}</Notice>}
+      <form className="row nowrap" onSubmit={(e) => { e.preventDefault(); if (/^\d{8,14}$/.test(typed)) onCode(typed); }}>
+        <label className="grow"><span className="sr-only">Barcode digits</span><input className="input" inputMode="numeric" placeholder="Or type the digits" value={typed} onChange={(e) => setTyped(e.target.value.replace(/\D/g, ''))} /></label>
+        <button className="btn primary sm" disabled={!/^\d{8,14}$/.test(typed)}>Look up</button>
+      </form>
+    </Dialog>
   );
 }
 

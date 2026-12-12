@@ -4,8 +4,8 @@ import { num } from '../domain/format';
 import { NUTRIENT, type NutrientKey } from '../domain/nutrients';
 import { MEALS } from '../domain/types';
 import { useNutri } from '../store/local';
-import { BowlArt } from './art';
-import { Disclaimer, Icon, MEAL_EMOJI, MEAL_LABEL, NUTRIENT_ICON, Ring } from './kit';
+import { Carousel, MEAL_PHOTO, PHOTOS, PhotoThumb } from './media';
+import { Disclaimer, Icon, MEAL_LABEL, NUTRIENT_ICON, Ring } from './kit';
 import { go } from './router';
 
 const MICROS: NutrientKey[] = ['iron', 'calcium', 'vitD', 'vitC'];
@@ -22,7 +22,7 @@ export function Today() {
   return (
     <div className="page">
       <div className="title-block"><p className="small" style={{ fontWeight: 600 }}>{dateText}{name ? ` · Hi, ${name}` : ''}</p><h1>A little better, every day. <span aria-hidden="true">🌿</span></h1></div>
-      <div className="glass" style={{ overflow: 'hidden', padding: 0 }}><BowlArt /></div>
+      <Carousel label="Meal inspiration" slides={[{ photo: PHOTOS.fruitPlate, caption: 'Colour on your plate, every meal' }, { photo: PHOTOS.tomatoSalad, caption: 'Fresh, simple, seasonal' }, { photo: PHOTOS.salmonPasta, caption: 'Balance protein, carbs and greens' }, { photo: PHOTOS.scaleBerries, caption: 'Portions you can trust' }]} />
       <div className="cols">
         <div className="stack-lg">
           <button className="glass card" style={{ textAlign: 'left', border: '1px solid var(--glass-edge)', color: 'inherit' }} onClick={() => go(`/diary/${today}`)} aria-label="Open today's nutrition details">
@@ -60,7 +60,7 @@ export function Today() {
             const ml = logs.filter((l) => l.meal === m); const mk = sumLogs(ml).values.kcal;
             return (
               <button key={m} className="item-btn glass" onClick={() => go(ml.length ? `/diary/${today}` : `/add?meal=${m}`)}>
-                <span className="thumb sm" aria-hidden="true">{MEAL_EMOJI[m]}</span>
+                <PhotoThumb photo={MEAL_PHOTO[m]} size={52} />
                 <span className="item-main"><b>{MEAL_LABEL[m]}</b><span className="small muted">{ml.length ? ml.map((l) => l.snapshot.name.split(' (')[0]).join(', ') : 'Nothing logged yet · tap to add'}</span></span>
                 <span className="item-end">{ml.length ? <>{num(mk)}<small>kcal</small></> : <span className="icon-btn add" aria-hidden="true"><Icon name="plus" size={18} /></span>}</span>
               </button>);

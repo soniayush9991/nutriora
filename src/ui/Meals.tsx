@@ -3,7 +3,8 @@ import { addDays, isValidDateKey, sumLogs, todayKey } from '../domain/calc';
 import { num } from '../domain/format';
 import { MEALS } from '../domain/types';
 import { useNutri } from '../store/local';
-import { Icon, MEAL_EMOJI, MEAL_LABEL, PageHead, Ring } from './kit';
+import { Icon, MEAL_LABEL, PageHead, Ring } from './kit';
+import { MEAL_PHOTO, PhotoThumb } from './media';
 import { go, useRoute } from './router';
 
 export function Meals() {
@@ -42,7 +43,7 @@ export function Meals() {
       <ul className="list">
         {MEALS.map((m) => { const ml = logs.filter((l) => l.meal === m); const k = sumLogs(ml).values.kcal; return (
           <li key={m}><button className="item-btn glass" style={{ minHeight: 88 }} onClick={() => go(ml.length ? `/diary/${date}` : `/add?meal=${m}&date=${date}`)}>
-            <span className="thumb" aria-hidden="true">{MEAL_EMOJI[m]}</span>
+            <PhotoThumb photo={MEAL_PHOTO[m]} size={68} />
             <span className="item-main"><b style={{ fontSize: '1.0625rem' }}>{MEAL_LABEL[m]}</b><span className="small muted">{ml.length ? ml.map((l) => l.snapshot.name.split(' (')[0]).join(', ') : 'Nothing logged yet'}</span></span>
             <span className="row nowrap" style={{ gap: 6 }}><b className="small">{ml.length ? `${num(k)} kcal` : ''}</b><Icon name={ml.length ? 'chev' : 'plus'} size={18} /></span>
           </button></li>); })}

@@ -95,8 +95,16 @@ describe('catalogue + search', () => {
     }
   });
   const idx = buildIndex(CATALOG);
+  it('includes INDB dishes with attribution-ready ids, aliases and honest unknowns', () => {
+    const indb = CATALOG.filter((f) => f.source === 'indb');
+    expect(indb.length).toBeGreaterThan(900);
+    for (const f of indb) { expect(f.id).toMatch(/^indb:/); expect(f.per100.b12).toBeUndefined(); }
+    expect(searchFoods(idx, 'dhuli urad')[0].source).toBe('indb'); // Hindi alias from the parentheses
+    expect(indb.filter((f) => f.warning).length).toBeGreaterThan(30); // deep-fried dishes flagged
+  });
   it('finds aliases and alternate spellings', () => {
-    expect(searchFoods(idx, 'chapathi')[0].id).toBe('cat:roti');
+    expect(searchFoods(idx, 'chapathi')[0].name).toMatch(/chapati|roti/i);
+    expect(searchFoods(idx, 'chapathi')[0].source).toBe('indb'); // published data ranks first
     expect(searchFoods(idx, 'panir')[0].id).toBe('cat:paneer');
     expect(searchFoods(idx, 'kela')[0].id).toBe('cat:banana');
     expect(searchFoods(idx, '', 'fruit').every((f) => f.category === 'fruit')).toBe(true);

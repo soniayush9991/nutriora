@@ -5,6 +5,7 @@ import { NUTRIENTS, type NutrientKey } from '../domain/nutrients';
 import { useNutri } from '../store/local';
 import { Disclaimer, Icon, NUTRIENT_ICON, Notice, PageHead, useToast } from './kit';
 import { go } from './router';
+import { PHOTOS, PhotoBanner } from './media';
 
 const MAIN: NutrientKey[] = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar'];
 type Form = Record<NutrientKey, string>;
@@ -32,6 +33,7 @@ export function Targets() {
   return (
     <div className="page narrow">
       <PageHead title="Daily targets" sub="Set your daily nutrition goals based on your needs." right={<button className="btn link" onClick={() => { setF(toForm(referenceTargets())); setNotes(null); setWhy(null); }}><Icon name="refresh" size={18} /> Reset</button>} />
+      <PhotoBanner photo={PHOTOS.scaleBerries} height={130}><b>Targets are a guide, not a rule.</b><div className="small">Adjust them to fit your life.</div></PhotoBanner>
       <div className="grid2">{MAIN.map((k) => tile(k, true))}</div>
       <button className="btn secondary" onClick={estimate}><Icon name="sparkle" size={18} /> Use estimated goals</button>
       {why && <Notice kind="warn">{why} <button className="btn link" onClick={() => go('/profile?edit=about')}>Add details</button></Notice>}

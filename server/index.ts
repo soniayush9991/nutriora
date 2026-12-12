@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { validateAvatar } from '../src/domain/avatar.ts';
 import { mapOffProduct, type OffProduct } from '../src/data/off.ts';
 import { validateActivity, validateIntake, validateLab, validatePlanInput, parsePlan, type SavedPlan } from '../src/domain/wellness.ts';
-import { analyzeMeal, editPortrait, extractLabs, parseVoice, streamPlan, type AiConfig } from './ai.ts';
+import { analyzeMeal, editPortrait, extractLabel, extractLabs, parseVoice, streamPlan, type AiConfig } from './ai.ts';
 import { Store, type UserRec } from './db.ts';
 import { HttpError, Limiter, parseCookies, readJson, send, type Ctx, type Handler } from './http.ts';
 
@@ -103,7 +103,7 @@ export function createApp(opts: AppOptions = {}): Server {
       const salt = randomBytes(16).toString('hex');
       const u: UserRec = { id: randomUUID(), email, salt, passHash: await hash(b.password, salt), confirmed: false, createdAt: new Date().toISOString() };
       db.users.push(u); store.save();
-      devLink = mail(email, 'Confirm your Aahar account', `/api/auth/confirm?token=${issueToken(u.id, 'confirm', 2 * DAY)}`);
+      devLink = mail(email, 'Confirm your Nutriora account', `/api/auth/confirm?token=${issueToken(u.id, 'confirm', 2 * DAY)}`);
     }
     // identical response whether or not the email already existed (no account enumeration)
     ok(c, { ok: true, message: 'Check your email to confirm your account, then sign in.', devLink });
@@ -135,7 +135,7 @@ export function createApp(opts: AppOptions = {}): Server {
     let devLink: string | undefined;
     if (emailOk(b.email)) {
       const u = db.users.find((x) => x.email === b.email.trim().toLowerCase());
-      if (u) devLink = mail(u.email, 'Reset your Aahar password', `/#/reset?token=${issueToken(u.id, 'reset', 3_600_000)}`);
+      if (u) devLink = mail(u.email, 'Reset your Nutriora password', `/#/reset?token=${issueToken(u.id, 'reset', 3_600_000)}`);
     }
     ok(c, { ok: true, message: 'If that email has an account, a reset link is on its way.', devLink });
   });
@@ -237,6 +237,11 @@ export function createApp(opts: AppOptions = {}): Server {
     if (typeof b.image !== 'string' || !PORTRAIT_TYPES[b.mediaType]) throw new HttpError(400, 'bad_image', 'Use a JPG, PNG or WebP photo.');
     ok(c, await analyzeMeal(ai, b.image, b.mediaType));
   });
+  route('POST', '/api/ai/label', async (c) => {
+    aiGuard(c); const b = await readJson(c.req, 8_000_000);
+    if (typeof b.image !== 'string' || !PORTRAIT_TYPES[b.mediaType]) throw new HttpError(400, 'bad_image', 'Use a JPG, PNG or WebP photo of the label.');
+    ok(c, await extractLabel(ai, b.image, b.mediaType));
+  });
   route('POST', '/api/ai/labs', async (c) => {
     aiGuard(c); const b = await readJson(c.req, 16_000_000);
     const okType = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(b.mediaType);
@@ -273,7 +278,7 @@ export function createApp(opts: AppOptions = {}): Server {
   const OFF_FIELDS = 'code,product_name,product_name_en,brands,quantity,serving_size,serving_quantity,nutriments';
   async function off(url: string): Promise<any> {
     try {
-      const r = await fetch(url, { headers: { 'user-agent': 'Aahar/1.0 (nutrition diary; contact via app)' }, signal: AbortSignal.timeout(10_000) });
+      const r = await fetch(url, { headers: { 'user-agent': 'Nutriora/1.0 (nutrition diary; contact via app)' }, signal: AbortSignal.timeout(10_000) });
       if (!r.ok) throw new Error(String(r.status));
       return await r.json();
     } catch { throw new HttpError(502, 'off_unreachable', 'Could not reach the product database.'); }
@@ -350,5 +355,5 @@ export function createApp(opts: AppOptions = {}): Server {
 // run directly
 if (process.argv[1]?.endsWith('server/index.ts') || process.argv[1]?.endsWith('server\\index.ts')) {
   const port = Number(process.env.PORT) || 8787;
-  createApp().listen(port, () => console.log(`Aahar API on :${port}`));
+  createApp().listen(port, () => console.log(`Nutriora API on :${port}`));
 }

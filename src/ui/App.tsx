@@ -97,7 +97,7 @@ function Shell() {
   const tab = tabFor(path); const isRoot = ROOTS.includes(path) || isHomeRoute(path);
   return (
     <div className="shell">
-      <a className="sr-only" href="#main">Skip to content</a>
+      <a className="skip-link" href="#main">Skip to content</a>
       <header className="appbar">
         {!isRoot && <button className="circle-btn frost" onClick={() => back(tab ? TABS.find((t) => t.id === tab)!.to : '/')} aria-label="Go back"><Icon name="back" size={22} /></button>}
         <a className="brand" href="#/" aria-label={`${BRAND} home`}><span className="logo frost"><Icon name="leaf" size={26} stroke={2} /></span><div><b>{BRAND}</b><small>{TAGLINE}</small></div></a>

@@ -10,7 +10,7 @@ export function Settings() {
   const exportData = async () => {
     let account: unknown = null; if (!isDemo) { try { account = await api('/api/account/export'); } catch { /* local export still works */ } }
     const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), nutrition: state, account }, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'aahar-export.json'; a.click(); URL.revokeObjectURL(a.href);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'nutriora-export.json'; a.click(); URL.revokeObjectURL(a.href);
   };
   return (
     <div className="page narrow">
@@ -42,11 +42,12 @@ function DeleteAccount({ onClose }: { onClose: () => void }) {
 }
 
 const FAQ: [string, string][] = [
-  ['Why do some nutrients show “—”?', 'The food has no data for that nutrient. Aahar never counts missing values as zero, so a day’s total may be marked * as possibly low.'],
-  ['How accurate is photo scanning?', 'It’s an estimate. AI suggests foods and portions; nutrition then comes from the Aahar catalogue. You review and correct everything before it’s added.'],
+  ['Why do some nutrients show “—”?', 'The food has no data for that nutrient. Nutriora never counts missing values as zero, so a day’s total may be marked * as possibly low.'],
+  ['How accurate is photo scanning?', 'It’s an estimate. AI suggests foods and portions; nutrition then comes from the Nutriora catalogue. You review and correct everything before it’s added.'],
   ['Does activity change my calorie target?', 'No. Burned calories are shown beside your intake. Your target already allows for your usual activity level.'],
+  ['My packaged food isn’t listed. What can I do?', 'Use “Scan nutrition label” (Add food → Pack label, or Brands & packaged). Photograph the panel on the back of the pack; the values are filled in for you to check, and the product is saved to My foods — with its barcode, if you add one, so typing or scanning it finds the product next time.'],
   ['Where is my data?', 'Your diary lives in this browser. Account features (activity, labs, plans, avatar, portraits) are stored in your account. You can export or delete both in App settings.'],
-  ['Can Aahar interpret my lab results?', 'No. It stores results exactly as you enter them and compares them only with the range printed on your report. Please discuss results with your doctor.'],
+  ['Can Nutriora interpret my lab results?', 'No. It stores results exactly as you enter them and compares them only with the range printed on your report. Please discuss results with your doctor.'],
 ];
 export function Help() {
   return (
@@ -62,7 +63,9 @@ export function About() {
     <div className="page narrow">
       <PageHead eyebrow="About" title={BRAND} sub="Good food, tracked simply — an India-focused nutrition diary." />
       <section className="glass card small stack">
-        <p><b>Food data.</b> The everyday catalogue uses approximate reference values compiled in the style of IFCT / USDA FoodData Central. Branded products come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noreferrer">Open Food Facts</a> contributors (ODbL) and may be incomplete.</p>
+        <p><b>Indian dishes.</b> 982 recipes come from the <a href="https://github.com/lindsayjaacks/Indian-Nutrient-Databank-INDB-" target="_blank" rel="noreferrer">Indian Nutrient Databank (INDB)</a> — Vijayakumar A, et al., <i>Current Developments in Nutrition</i> (2024), CC BY 4.0 — built on ICMR-NIN’s Indian Food Composition Tables. Values are per 100 g of the cooked recipe; INDB has no vitamin B12 data, and deep-fried dishes assume all frying oil is absorbed. A few internally inconsistent entries were left out.</p>
+        <p><b>Basics.</b> Raw ingredients and common foods marked “Nutriora estimate” are approximate values compiled by us.</p>
+        <p><b>Packaged foods.</b> From <a href="https://world.openfoodfacts.org" target="_blank" rel="noreferrer">Open Food Facts</a> contributors (ODbL) — community data, often incomplete for Indian brands — or read from your own photo of the nutrition label.</p>
         <p><b>AI.</b> Photo, voice, diet-plan and lab-report features use AI and always ask you to review results. Portraits are artistic previews, not predictions.</p>
         <p><b>Not medical advice.</b> {BRAND} is for general tracking and does not diagnose or treat any condition.</p>
       </section>

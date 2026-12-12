@@ -7,7 +7,7 @@ export type Unit = 'g' | 'ml';
 export type FoodCategory =
   | 'indian' | 'grain' | 'pulse' | 'vegetable' | 'fruit' | 'dairy'
   | 'meat_egg_fish' | 'nuts_seeds' | 'international' | 'packaged' | 'beverage';
-export type FoodSource = 'catalog' | 'off' | 'label' | 'recipe';
+export type FoodSource = 'catalog' | 'indb' | 'off' | 'label' | 'recipe';
 
 export interface Serving { id: string; label: string; amount: number } // amount in g or ml
 

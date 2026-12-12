@@ -1,13 +1,11 @@
-# Aahar — your daily nourishment
-
-> Formerly “Nutriora”. The repo and internal storage keys keep the old name so existing data still loads.
+# Nutriora — good food, tracked simply
 
 India-focused nutrition diary: Indian + international foods, branded products (Open Food Facts), homemade recipes, goals, history/trends, AI meal-photo and voice logging (always review-before-save), plus activity, intake/lab records, diet planner, avatar and portraits.
 
 ```bash
 npm install
 npm run dev                 # web :5173 (Vite) + API :8787 (tsx)
-npm test                    # 38 tests: calculations, OFF mapping, search, auth, isolation, AI wiring (mocked upstreams)
+npm test                    # 42 tests: calculations, OFF mapping, search, auth, isolation, AI wiring (mocked upstreams)
 npm run build && npm start  # production: API serves dist/ on :8787
 ```
 
@@ -34,16 +32,24 @@ npm run build && npm start  # production: API serves dist/ on :8787
 - Goal estimates: adults only (18+), 1,200 kcal floor, "Other" uses a midpoint constant that is explained in the UI.
 - Light theme only (PRD: no dark mode). Desktop gets a two-column layout above 960 px.
 
-## Design (v2 “Aahar” redesign)
+## Design (v2 redesign)
 Botanical green with frosted glass everywhere a surface can sit on the backdrop: `.glass` / `.frost` (backdrop blur + saturation, translucent gradient, inner highlight, fine noise grain) over a fixed blurred-leaf layer (`Flora` in `src/ui/kit.tsx`). Five-tab glass bar: Today · Add food · Scan · History · You.
 
-Screens added in the redesign: Your meals, You hub, Profile & goals (allergies, conditions, routine), Daily targets tiles, Inspiration portrait page (variants, regenerate), Connected apps, App settings (reduce motion, export/delete), Help, About, “Saved from Aahar” starter recipes (nutrition computed from catalogue ingredients), and **lab-report upload** (`POST /api/ai/labs`, image or PDF → rows exactly as printed → you review → save).
+Screens added in the redesign: Your meals, You hub, Profile & goals (allergies, conditions, routine), Daily targets tiles, Inspiration portrait page (variants, regenerate), Connected apps, App settings (reduce motion, export/delete), Help, About, “Saved from Nutriora” starter recipes (nutrition computed from catalogue ingredients), and **lab-report upload** (`POST /api/ai/labs`, image or PDF → rows exactly as printed → you review → save).
 
 Deliberate departures from the mockups:
 - **Lab results** show “Below / Within / Above printed range” against the range on *your* report, not “Low / Good”, and there is no AI “key insight” advice — the app must not interpret results.
 - **Connected apps** say “Not yet” instead of “Connect”, and nothing shows as “connected / last synced”: no integration exists, Nike has no public API, and Apple Health / Google Fit aren’t reachable from a web app.
 - **Photos** in the mockups are replaced by emoji tiles and an SVG bowl illustration (no photo assets ship). Drop real images into `public/` to upgrade.
 - The calendar has Goal met / Partial / No log (no red “not met”), keeping wording neutral.
+
+## Food data
+| Source | What | Notes |
+|---|---|---|
+| **INDB** — [Indian Nutrient Databank](https://github.com/lindsayjaacks/Indian-Nutrient-Databank-INDB-) (Vijayakumar A, et al., 2024), **CC BY 4.0** | 982 cooked Indian (and some international) recipes, per 100 g, with household servings | Generated into `src/data/indb.ts`. No B12 in source (unknown). Vitamin A kept only when no plant carotenoids are reported. Deep-fried dishes carry a warning (INDB counts all frying oil as absorbed). 32 entries whose energy disagrees with their macros by >35% were dropped; implausible serving weights were dropped per unit. |
+| Nutriora basics (`src/data/foods.ts`) | ~157 raw ingredients and common foods | Approximate values compiled by hand; badged “Nutriora estimate”. |
+| Open Food Facts (ODbL) | Branded products by name or barcode | Community data; sparse for Indian brands. If India-tagged search finds nothing, it widens to worldwide and says so. |
+| **Your label photos** (`POST /api/ai/label`) | Any pack | Photo of the nutrition panel → values for one column (per 100 g preferred) → you review → saved to My foods (with barcode, so it’s found next time). kJ→kcal and salt→sodium conversions are disclosed; implausible values are dropped. |
 
 ## Status vs the PRD
 | Verified in a real browser this session | Wiring tested with mocked upstream only | **Not done / needs you** |

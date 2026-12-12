@@ -4,7 +4,8 @@
 // A nutrient that is omitted is UNKNOWN (never 0). Dishes flagged 'v' vary a lot by recipe.
 // To expand: add rows, or generate rows from a CSV/JSON import and pass them to buildCatalog().
 
-import type { FoodCategory, FoodItem, NutrientMap, Unit } from '../domain/types';
+import type { FoodCategory, FoodItem, NutrientMap, Serving, Unit } from '../domain/types';
+import { INDB_KEYS, INDB_ROWS, type IndbRow } from './indb';
 
 export type Row = [
   id: string, name: string, aliases: string, category: FoodCategory,
@@ -308,7 +309,24 @@ export const ROWS: Row[] = [
   ['black-coffee', 'Black Coffee / Black Tea (no sugar)', 'americano|black tea|green tea', 'beverage', '1 cup (200 ml):200', { kcal: 1, protein: 0.1, carbs: 0, fat: 0, sodium: 2, potassium: 49, magnesium: 3, b2: 0.2, b3: 0.2 }],
 ];
 
-export const CATALOG: FoodItem[] = buildCatalog(ROWS);
+const BOWLISH = new Set(['bowl', 'small bowl', 'soup bowl', 'big bowl', 'large bowl']);
+const FRIED_NOTE = 'INDB assumes all the frying oil stays in the food, so calories and fat may be higher than what you actually ate.';
+export function buildIndb(rows: IndbRow[]): FoodItem[] {
+  return rows.map(([code, name, aliases, category, serving, fried, vals]) => {
+    const per100: NutrientMap = {};
+    INDB_KEYS.forEach((k, i) => { const v = vals[i]; if (v !== null && v !== undefined) per100[k] = v; });
+    const servings: Serving[] = [];
+    if (serving) servings.push({ id: 'indb', label: `1 ${serving[0]} (~${serving[1]} g)`, amount: serving[1] });
+    if (!serving || BOWLISH.has(serving[0])) servings.push(category === 'beverage' ? { id: 'glass', label: '1 glass (200 g)', amount: 200 } : { id: 'katori', label: '1 katori (150 g)', amount: 150 });
+    servings.push({ id: 'u100', label: '100 g', amount: 100 }, { id: 'unit', label: '1 g', amount: 1 });
+    return { id: `indb:${code}`, name, aliases: aliases ? aliases.split('|') : [], category, source: 'indb' as const, unit: 'g' as const, per100, servings, variable: true, warning: fried ? FRIED_NOTE : undefined };
+  });
+}
+
+/** Hand-compiled basics (raw ingredients, common foods) + the Indian Nutrient Databank's 1,014 recipes. */
+export const BASICS: FoodItem[] = buildCatalog(ROWS);
+export const INDB_FOODS: FoodItem[] = buildIndb(INDB_ROWS);
+export const CATALOG: FoodItem[] = [...BASICS, ...INDB_FOODS];
 export const CATALOG_BY_ID: Map<string, FoodItem> = new Map(CATALOG.map((f) => [f.id, f]));
 
 export const CATEGORY_LABELS: Record<FoodCategory, string> = {

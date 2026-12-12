@@ -51,7 +51,7 @@ export function Profile() {
         {(f, set) => <Field label="Allergies or foods to avoid" hint="Used to keep them out of AI diet plans. Always check labels yourself.">{(x) => <input {...x} className="input" maxLength={300} value={f.allergies} onChange={(e) => set('allergies', e.target.value)} placeholder="e.g. peanuts, shellfish" />}</Field>}
       </SimpleDialog>}
       {edit === 'conditions' && <SimpleDialog title="Medical conditions" onClose={close} onSave={(f) => save({ conditions: f.conditions.trim() || undefined })} init={{ conditions: p.conditions ?? '' }}>
-        {(f, set) => <><Notice kind="info">This stays on this device. If you list a condition, diet plans will recommend reviewing them with a doctor or registered dietitian — {`Aahar`} never tailors treatment.</Notice>
+        {(f, set) => <><Notice kind="info">This stays on this device. If you list a condition, diet plans will recommend reviewing them with a doctor or registered dietitian — {`Nutriora`} never tailors treatment.</Notice>
           <Field label="Conditions (optional)">{(x) => <textarea {...x} className="input" maxLength={500} value={f.conditions} onChange={(e) => set('conditions', e.target.value)} placeholder="e.g. diabetes, hypertension, PCOS" />}</Field></>}
       </SimpleDialog>}
       {edit === 'lifestyle' && <SimpleDialog title="Lifestyle & meal routine" onClose={close} onSave={(f) => save({ activity: (f.activity || undefined) as Activity | undefined, mealsPerDay: numOrU(f.meals), snacksPerDay: numOrU(f.snacks), routineNote: f.note.trim() || undefined })}

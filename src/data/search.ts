@@ -34,7 +34,7 @@ export function searchFoods(index: Indexed[], query: string, category: FoodCateg
       if (best <= 0) { total = 0; break; }
       total += best;
     }
-    if (total > 0) out.push({ f: it.food, s: total / tokens.length });
+    if (total > 0) out.push({ f: it.food, s: total / tokens.length + (it.food.source === 'indb' && !it.food.warning ? 2 : 0) }); // published data wins ties, except oil-inflated fried dishes
   }
   return out.sort((a, b) => b.s - a.s || a.f.name.length - b.f.name.length).slice(0, limit).map((x) => x.f);
 }

@@ -78,3 +78,11 @@ export async function extractLabReport(file: File, signal?: AbortSignal): Promis
   if (file.size > MAX_IMAGE_BYTES) throw new ApiError(413, 'too_large', 'Reports must be under 10 MB.');
   return api('/api/ai/labs', { method: 'POST', body: { data: await fileToBase64(file), mediaType: file.type }, signal });
 }
+
+export interface LabelRead { productName: string | null; brand: string | null; barcode: string | null; unit: 'g' | 'ml'; basisAmount: number; servingSize: number | null; nutrients: Partial<Record<string, number>>; notes: string[] }
+/** Reads a pack's nutrition panel. Higher resolution than meal photos so small print stays legible. */
+export async function readNutritionLabel(file: File, signal?: AbortSignal): Promise<LabelRead> {
+  const bad = checkImage(file); if (bad) throw new ApiError(400, 'bad_image', bad);
+  const { base64 } = await prepareImage(file, 1800);
+  return api('/api/ai/label', { method: 'POST', body: { image: base64, mediaType: 'image/jpeg' }, signal });
+}

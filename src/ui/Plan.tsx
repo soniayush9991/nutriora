@@ -13,6 +13,7 @@ import { FoodPicker, ServingDialog } from './foods';
 import { ACT, DIET, GOAL } from './Profile';
 import { ConfirmDialog, Dialog, Empty, Field, Icon, ListRow, MEAL_LABEL, NUTRIENT_ICON, Notice, PageHead, Spinner, Tabs, useToast } from './kit';
 import { go } from './router';
+import { PHOTOS, PhotoBanner } from './media';
 
 type Tab = 'plan' | 'intake' | 'labs';
 export function PlanPage() {
@@ -58,6 +59,7 @@ function DietPlanTab() {
   const TILES: NutrientKey[] = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar'];
   return (
     <div className="stack-lg">
+      <PhotoBanner photo={PHOTOS.fruitPlate} height={140}><b>A one-day menu, built around you</b><div className="small">Your diet, goals and allergies — reviewed by you.</div></PhotoBanner>
       <ListRow icon="user" title="Your details" sub={`${label(DIET, d.diet) ?? d.diet} · ${d.goal}${d.allergies ? ` · avoids ${d.allergies}` : ''}`} onClick={() => setDetailsOpen(true)} />
       <section className="stack">
         <div className="row between"><h2>Daily targets</h2><a className="btn link" href="#/targets"><Icon name="edit" size={16} /> Edit</a></div>
@@ -245,7 +247,7 @@ function ManualLab({ onClose, onSaved }: { onClose: () => void; onSaved: (r: Lab
       <Field label="Note (optional)">{(p) => <input {...p} className="input" maxLength={300} value={f.note} onChange={(x) => set('note')(x.target.value)} />}</Field>
       {err && <Notice kind="error">{err}</Notice>}
       <button className="btn primary" onClick={save}>Save lab result</button>
-      <button className="btn link" onClick={() => go('/help')}>Why doesn’t Aahar interpret results?</button>
+      <button className="btn link" onClick={() => go('/help')}>Why doesn’t Nutriora interpret results?</button>
     </Dialog>
   );
 }

@@ -11,28 +11,28 @@ import { go } from './router';
 
 export function RecipeList() {
   const { state, deleteRecipe, addLogs, saveRecipe, toggleFavorite } = useNutri(); const toast = useToast();
-  const [tab, setTab] = useState<'mine' | 'aahar'>(() => (state.recipes.length ? 'mine' : 'aahar'));
+  const [tab, setTab] = useState<'mine' | 'nutriora'>(() => (state.recipes.length ? 'mine' : 'nutriora'));
   const [q, setQ] = useState(''); const [favOnly, setFavOnly] = useState(false);
   const [del, setDel] = useState<Recipe | null>(null); const [logging, setLogging] = useState<Recipe | null>(null); const [menu, setMenu] = useState<Recipe | null>(null);
-  const source: (Recipe & { emoji?: string; blurb?: string })[] = tab === 'mine' ? state.recipes : CURATED;
+  const source: (Recipe & { emoji?: string; blurb?: string; photo?: string })[] = tab === 'mine' ? state.recipes : CURATED;
   const list = source.filter((r) => r.name.toLowerCase().includes(q.trim().toLowerCase()) && (!favOnly || state.favorites.includes(r.id)));
   return (
     <div className="page narrow">
       <PageHead eyebrow="Food & recipes" title="My recipes" sub="Save your favourite recipes and log them in a tap." />
-      <Tabs label="Recipe collection" value={tab} onChange={setTab} options={[{ id: 'mine', label: 'My recipes', icon: 'bookmark' }, { id: 'aahar', label: 'Saved from Aahar', icon: 'leaf' }]} />
+      <Tabs label="Recipe collection" value={tab} onChange={setTab} options={[{ id: 'mine', label: 'My recipes', icon: 'bookmark' }, { id: 'nutriora', label: 'Saved from Nutriora', icon: 'leaf' }]} />
       <div className="row nowrap">
         <label className="input-wrap grow"><span className="sr-only">Search recipes</span><Icon name="search" size={20} /><input className="input" type="search" placeholder="Search recipes…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <button className="icon-btn frost" style={{ width: 50, height: 50 }} aria-pressed={favOnly} aria-label={favOnly ? 'Showing favourites only' : 'Show favourites only'} onClick={() => setFavOnly(!favOnly)}><span style={{ color: favOnly ? 'var(--red)' : undefined }}><Icon name="heart" /></span></button>
       </div>
       {list.length === 0 ? (
         <section className="glass card">{tab === 'mine' && state.recipes.length === 0
-          ? <Empty icon="pot" title="Your recipe collection" text="Build homemade dishes from ingredients and get nutrition per portion — or start from one of ours." action={<div className="row" style={{ justifyContent: 'center' }}><button className="btn primary" onClick={() => go('/recipes/new')}>New recipe</button><button className="btn secondary" onClick={() => setTab('aahar')}>Browse Aahar recipes</button></div>} />
+          ? <Empty icon="pot" title="Your recipe collection" text="Build homemade dishes from ingredients and get nutrition per portion — or start from one of ours." action={<div className="row" style={{ justifyContent: 'center' }}><button className="btn primary" onClick={() => go('/recipes/new')}>New recipe</button><button className="btn secondary" onClick={() => setTab('nutriora')}>Browse Nutriora recipes</button></div>} />
           : <Empty icon="search" title="No matching recipes" text={favOnly ? 'No favourites match. Tap the heart on a recipe to favourite it.' : 'Try another name.'} />}</section>
       ) : (
         <ul className="list">
           {list.map((r) => { const c = computeRecipe(r); const fav = state.favorites.includes(r.id); return (
             <li key={r.id} className="glass" style={{ borderRadius: 22, padding: 8, display: 'flex', gap: 12, alignItems: 'center' }}>
-              <button className="thumb lg" onClick={() => setLogging(r)} aria-label={`Log ${r.name}`} style={{ cursor: 'pointer' }}>{r.emoji ?? recipeEmoji(r.name)}</button>
+              {r.photo ? <button onClick={() => setLogging(r)} aria-label={`Log ${r.name}`} style={{ padding: 0, border: 0, background: 'none', cursor: 'pointer', flex: 'none' }}><img className="photo-thumb" src={r.photo} alt="" loading="lazy" style={{ width: 92, height: 82, objectPosition: '50% 60%' }} /></button> : <button className="thumb lg" onClick={() => setLogging(r)} aria-label={`Log ${r.name}`} style={{ cursor: 'pointer' }}>{r.emoji ?? recipeEmoji(r.name)}</button>}
               <div className="item-main">
                 <b>{r.name}</b>
                 <span className="small">{c.perPortion.kcal === undefined ? '— kcal' : `${num(c.perPortion.kcal)} kcal`} · P {c.perPortion.protein === undefined ? '—' : Math.round(c.perPortion.protein)}g · C {c.perPortion.carbs === undefined ? '—' : Math.round(c.perPortion.carbs)}g · F {c.perPortion.fat === undefined ? '—' : Math.round(c.perPortion.fat)}g</span>
@@ -48,7 +48,7 @@ export function RecipeList() {
       <p className="tiny muted">Recipe nutrition is the sum of its catalogue ingredients — approximate, and cooking losses aren’t estimated.</p>
       {menu && <Dialog title={menu.name} onClose={() => setMenu(null)}>
         <button className="btn primary" onClick={() => { setLogging(menu); setMenu(null); }}>Log this recipe</button>
-        {tab === 'aahar'
+        {tab === 'nutriora'
           ? <button className="btn secondary" onClick={() => { const { id: _i, createdAt: _c, updatedAt: _u, ...rest } = menu; const copy = saveRecipe({ name: rest.name, ingredients: rest.ingredients, portions: rest.portions, finishedWeight: rest.finishedWeight }); setMenu(null); toast.show('Copied to My recipes — edit it to match how you cook'); go(`/recipes/${copy.id}`); }}><Icon name="copy" size={18} /> Copy to My recipes & edit</button>
           : <><button className="btn secondary" onClick={() => go(`/recipes/${menu.id}`)}><Icon name="edit" size={18} /> Edit recipe</button><button className="btn danger-outline" onClick={() => { setDel(menu); setMenu(null); }}><Icon name="trash" size={18} /> Delete recipe</button></>}
       </Dialog>}

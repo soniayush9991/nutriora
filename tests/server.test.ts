@@ -25,6 +25,9 @@ const mock = createServer(async (req, res) => {
       res.end(); return;
     }
     const sys: string = req2.system;
+    if (sys.includes('nutrition information panel')) {
+      return json(200, { content: [{ type: 'text', text: JSON.stringify({ productName: 'Masala Oats', brand: 'Acme', barcode: '8901234567890', unit: 'g', basis: 'per100', basisAmount: 100, servingSize: 38, nutrients: { kcal: null, energy_kj: 1600, protein_g: 11.2, carbs_g: 63, fat_g: 9.1, sugar_g: 3.4, salt_g: 2.5, sodium_mg: null, iron_mg: 9999, b12_ug: null }, notes: ['Added sugars 1 g'] }) }] });
+    }
     if (sys.includes('laboratory report')) {
       const isPdf = req2.messages[0].content[0].type === 'document';
       return json(200, { content: [{ type: 'text', text: JSON.stringify({ reportDate: '2026-12-01', items: [{ testName: 'Vitamin D', value: 22, unit: 'ng/mL', refLow: 30, refHigh: 100, date: null }, { testName: 'Remark', value: 'see doctor', unit: '' }, { testName: isPdf ? 'Hb (pdf)' : 'Hb', value: 13.8, unit: 'g/dL', refLow: 13, refHigh: 17, date: 'not-a-date' }] }) }] });
@@ -150,7 +153,7 @@ describe('isolation + validation', () => {
 describe('AI endpoints', () => {
   it('require a real sign-in (demo has no session)', async () => {
     const c = new Client();
-    for (const p of ['/api/ai/meal', '/api/ai/voice', '/api/ai/plan', '/api/ai/portrait', '/api/ai/labs']) expect((await c.req('POST', p, {})).status, p).toBe(401);
+    for (const p of ['/api/ai/meal', '/api/ai/voice', '/api/ai/plan', '/api/ai/portrait', '/api/ai/labs', '/api/ai/label']) expect((await c.req('POST', p, {})).status, p).toBe(401);
   });
   it('meal analysis drops invented food ids and clamps portions', async () => {
     mode = 'ok'; const a = await newUser('meal@example.com');
@@ -159,6 +162,18 @@ describe('AI endpoints', () => {
     expect(r.body.items[0]).toMatchObject({ foodId: 'cat:roti', amount: 80, confidence: 'high' });
     expect(r.body.items[1]).toMatchObject({ foodId: null, amount: 3000, confidence: 'low' });
     expect((await a.req('POST', '/api/ai/meal', { image: 'AAAA', mediaType: 'image/gif' })).status).toBe(400);
+  });
+  it('label reading converts kJ and salt honestly, drops implausible values, requires sign-in', async () => {
+    mode = 'ok'; const a = await newUser('label@example.com');
+    const r = await a.req('POST', '/api/ai/label', { image: 'AAAA', mediaType: 'image/jpeg' });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ productName: 'Masala Oats', brand: 'Acme', barcode: '8901234567890', unit: 'g', basisAmount: 100, servingSize: 38 });
+    expect(r.body.nutrients.kcal).toBeCloseTo(382.4, 1);
+    expect(r.body.nutrients.sodium).toBe(1000);
+    expect(r.body.nutrients.iron).toBeUndefined(); // 9999 mg/100 g is implausible → dropped, with a note
+    expect(r.body.nutrients.b12).toBeUndefined();  // not printed → unknown
+    expect(r.body.notes.join(' ')).toMatch(/kJ/);
+    expect((await new Client().req('POST', '/api/ai/label', { image: 'AAAA', mediaType: 'image/jpeg' })).status).toBe(401);
   });
   it('lab report extraction keeps printed values, drops non-numeric rows, accepts PDFs', async () => {
     mode = 'ok'; const a = await newUser('labs@example.com');
