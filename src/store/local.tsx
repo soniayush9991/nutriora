@@ -5,8 +5,8 @@ import { buildIndex } from '../data/search';
 import { pushTargets, referenceTargets, todayKey } from '../domain/calc';
 import type { FoodItem, FoodLog, Profile, Recipe, Targets, TargetsEntry } from '../domain/types';
 
-export interface LocalState { v: 1; profile: Profile; targetsHistory: TargetsEntry[]; logs: FoodLog[]; savedFoods: FoodItem[]; recipes: Recipe[] }
-const empty = (): LocalState => ({ v: 1, profile: {}, targetsHistory: [], logs: [], savedFoods: [], recipes: [] });
+export interface LocalState { v: 1; profile: Profile; targetsHistory: TargetsEntry[]; logs: FoodLog[]; savedFoods: FoodItem[]; recipes: Recipe[]; favorites: string[]; settings: { reduceMotion?: boolean } }
+const empty = (): LocalState => ({ v: 1, profile: {}, targetsHistory: [], logs: [], savedFoods: [], recipes: [], favorites: [], settings: {} });
 const keyFor = (scope: string) => `nutriora:v1:${scope}`;
 
 export function loadState(scope: string): { state: LocalState; unavailable: boolean } {
@@ -33,6 +33,8 @@ interface Ctx {
   deleteFood: (id: string) => void;
   saveRecipe: (r: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => Recipe;
   deleteRecipe: (id: string) => void;
+  toggleFavorite: (id: string) => void;
+  setSettings: (s: LocalState['settings']) => void;
   eraseAll: () => void;
 }
 const NutriCtx = createContext<Ctx | null>(null);
@@ -76,14 +78,16 @@ export function NutriProvider({ scope, children }: { scope: string; children: Re
     return rec;
   }, []);
   const deleteRecipe = useCallback((id: string) => setState((s) => ({ ...s, recipes: s.recipes.filter((r) => r.id !== id) })), []);
+  const toggleFavorite = useCallback((id: string) => setState((s) => ({ ...s, favorites: s.favorites.includes(id) ? s.favorites.filter((x) => x !== id) : [...s.favorites, id] })), []);
+  const setSettings = useCallback((settings: LocalState['settings']) => setState((s) => ({ ...s, settings })), []);
   const eraseAll = useCallback(() => { try { localStorage.removeItem(keyFor(scope)); } catch { /* ignore */ } setState(empty()); }, [scope]);
 
   const targets = useMemo(() => {
     const h = state.targetsHistory; return h.length ? { ...referenceTargets(), ...h[h.length - 1].targets } : referenceTargets();
   }, [state.targetsHistory]);
   const allFoods = useMemo(() => CATALOG, []);
-  const value = useMemo<Ctx>(() => ({ state, storageProblem: problem, targets, index: CATALOG_INDEX, allFoods, addLogs, updateLog, deleteLog, restoreLogs, setProfile, saveTargets, upsertFood, deleteFood, saveRecipe, deleteRecipe, eraseAll }),
-    [state, problem, targets, allFoods, addLogs, updateLog, deleteLog, restoreLogs, setProfile, saveTargets, upsertFood, deleteFood, saveRecipe, deleteRecipe, eraseAll]);
+  const value = useMemo<Ctx>(() => ({ state, storageProblem: problem, targets, index: CATALOG_INDEX, allFoods, addLogs, updateLog, deleteLog, restoreLogs, setProfile, saveTargets, upsertFood, deleteFood, saveRecipe, deleteRecipe, toggleFavorite, setSettings, eraseAll }),
+    [state, problem, targets, allFoods, addLogs, updateLog, deleteLog, restoreLogs, setProfile, saveTargets, upsertFood, deleteFood, saveRecipe, deleteRecipe, toggleFavorite, setSettings, eraseAll]);
   return <NutriCtx.Provider value={value}>{children}</NutriCtx.Provider>;
 }
 export function useNutri(): Ctx { const c = useContext(NutriCtx); if (!c) throw new Error('NutriProvider missing'); return c; }

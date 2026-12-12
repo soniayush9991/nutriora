@@ -5,28 +5,43 @@ import { NutriProvider, useNutri } from '../store/local';
 import { WellnessProvider } from '../store/wellness';
 import { Activity } from './Activity';
 import { AddFood } from './Add';
+import { Connected } from './Connected';
 import { Diary } from './Diary';
 import { History } from './History';
 import { Login, ResetPassword } from './Login';
+import { Meals } from './Meals';
 import { PlanPage } from './Plan';
+import { PortraitPage } from './Portrait';
 import { Profile } from './Profile';
 import { RecipeEditor, RecipeList } from './Recipes';
 import { Scan } from './Scan';
+import { About, Help, Settings } from './Settings';
+import { Targets } from './Targets';
 import { Today } from './Today';
 import { Voice } from './Voice';
-import { Icon, Notice, ToastProvider } from './kit';
-import { go, useRoute } from './router';
+import { You } from './You';
+import { BRAND, Flora, Icon, Notice, TAGLINE, ToastProvider } from './kit';
+import { back, go, useRoute } from './router';
 
-const MENU: { to: string; label: string; icon: string; match: (p: string) => boolean }[] = [
-  { to: '/', label: 'Today', icon: 'home', match: isHomeRoute },
-  { to: '/history', label: 'History & trends', icon: 'chart', match: (p) => p.startsWith('/history') || p.startsWith('/diary') },
-  { to: '/add', label: 'Food database', icon: 'food', match: (p) => p === '/add' },
-  { to: '/recipes', label: 'My recipes', icon: 'pot', match: (p) => p.startsWith('/recipes') },
-  { to: '/scan', label: 'Scan a meal', icon: 'scan', match: (p) => p === '/scan' },
-  { to: '/profile', label: 'Profile & goals', icon: 'user', match: (p) => p === '/profile' },
-  { to: '/activity', label: 'Physical activity', icon: 'run', match: (p) => p === '/activity' },
-  { to: '/plan', label: 'Diet planner & lab results', icon: 'clip', match: (p) => p === '/plan' },
-  { to: '/voice', label: 'Voice food log', icon: 'mic', match: (p) => p === '/voice' },
+type Tab = 'today' | 'add' | 'scan' | 'history' | 'you';
+const TABS: { id: Tab; to: string; label: string; icon: string }[] = [
+  { id: 'today', to: '/', label: 'Today', icon: 'home' }, { id: 'add', to: '/add', label: 'Add food', icon: 'fork' }, { id: 'scan', to: '/scan', label: 'Scan', icon: 'scan' },
+  { id: 'history', to: '/history', label: 'History', icon: 'chart' }, { id: 'you', to: '/you', label: 'You', icon: 'user' },
+];
+function tabFor(path: string): Tab | null {
+  if (isHomeRoute(path) || path.startsWith('/meals') || path.startsWith('/diary')) return 'today';
+  if (path === '/add' || path === '/voice' || path.startsWith('/recipes')) return 'add';
+  if (path === '/scan') return 'scan';
+  if (path === '/history' || path === '/plan' || path === '/activity') return 'history';
+  if (['/you', '/profile', '/targets', '/portrait', '/settings', '/connected', '/help', '/about'].includes(path)) return 'you';
+  return null;
+}
+const ROOTS = ['/', '/add', '/scan', '/history', '/you'];
+const MENU: { to: string; label: string; icon: string }[] = [
+  { to: '/', label: 'Today', icon: 'home' }, { to: '/meals', label: 'Your meals', icon: 'fork' }, { to: '/history', label: 'History & trends', icon: 'chart' },
+  { to: '/add', label: 'Food database', icon: 'search' }, { to: '/recipes', label: 'My recipes', icon: 'pot' }, { to: '/scan', label: 'Scan a meal', icon: 'scan' },
+  { to: '/voice', label: 'Voice food log', icon: 'mic' }, { to: '/activity', label: 'Physical activity', icon: 'run' }, { to: '/plan', label: 'Diet planner & lab results', icon: 'flask' },
+  { to: '/profile', label: 'Profile & goals', icon: 'user' }, { to: '/connected', label: 'Connected apps', icon: 'link' }, { to: '/settings', label: 'App settings', icon: 'gear' },
 ];
 
 class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -42,23 +57,34 @@ const NotFound = () => <div className="glass card empty"><div className="eyebrow
 function Router() {
   const { path } = useRoute(); const seg = path.split('/').filter(Boolean);
   if (isHomeRoute(path)) return <Today />;
-  if (path === '/add') return <AddFood />;
-  if (path === '/recipes') return <RecipeList />;
-  if (path === '/recipes/new') return <RecipeEditor />;
+  switch (path) {
+    case '/meals': return <Meals />;
+    case '/add': return <AddFood />;
+    case '/recipes': return <RecipeList />;
+    case '/recipes/new': return <RecipeEditor />;
+    case '/scan': return <Scan />;
+    case '/voice': return <Voice />;
+    case '/history': return <History />;
+    case '/activity': return <Activity />;
+    case '/plan': return <PlanPage />;
+    case '/you': return <You />;
+    case '/profile': return <Profile />;
+    case '/targets': return <Targets />;
+    case '/portrait': return <PortraitPage />;
+    case '/connected': return <Connected />;
+    case '/settings': return <Settings />;
+    case '/help': return <Help />;
+    case '/about': return <About />;
+  }
   if (seg[0] === 'recipes' && seg.length === 2) return <RecipeEditor id={seg[1]} />;
-  if (path === '/scan') return <Scan />;
-  if (path === '/voice') return <Voice />;
-  if (path === '/profile') return <Profile />;
-  if (path === '/activity') return <Activity />;
-  if (path === '/plan') return <PlanPage />;
-  if (path === '/history') return <History />;
   if (seg[0] === 'diary') { const d = seg[1] ?? todayKey(); return isValidDateKey(d) && d <= todayKey() ? <Diary date={d} /> : <NotFound />; }
   return <NotFound />;
 }
 
 function Shell() {
-  const { path } = useRoute(); const { isDemo } = useAuth(); const { storageProblem } = useNutri();
-  const [open, setOpen] = useState(false); const btn = useRef<HTMLButtonElement>(null); const panel = useRef<HTMLDivElement>(null);
+  const { path } = useRoute(); const { isDemo, logout } = useAuth(); const { storageProblem, state } = useNutri();
+  useEffect(() => { document.documentElement.classList.toggle('reduce-motion', !!state.settings.reduceMotion); }, [state.settings.reduceMotion]);
+  const [open, setOpen] = useState(false); const btn = useRef<HTMLButtonElement>(null); const panel = useRef<HTMLElement>(null);
   useEffect(() => { setOpen(false); }, [path]);
   useEffect(() => {
     if (!open) return;
@@ -68,28 +94,27 @@ function Shell() {
     panel.current?.querySelector<HTMLElement>('a')?.focus();
     return () => { document.removeEventListener('keydown', key); document.removeEventListener('mousedown', click); };
   }, [open]);
-  const { logout } = useAuth();
-  const hideDock = path === '/profile' || path === '/scan';
+  const tab = tabFor(path); const isRoot = ROOTS.includes(path) || isHomeRoute(path);
   return (
     <div className="shell">
       <a className="sr-only" href="#main">Skip to content</a>
       <header className="appbar">
-        <a className="brand" href="#/"><span className="brand-mark"><Icon name="leaf" size={22} /></span><div><b>Nutriora</b><span>Good food, tracked simply</span></div></a>
-        <button ref={btn} className="icon-btn glass" style={{ borderRadius: '50%' }} aria-expanded={open} aria-controls="app-menu" aria-label={open ? 'Close menu' : 'Open menu'} onClick={() => setOpen(!open)}><Icon name={open ? 'x' : 'menu'} /></button>
+        {!isRoot && <button className="circle-btn frost" onClick={() => back(tab ? TABS.find((t) => t.id === tab)!.to : '/')} aria-label="Go back"><Icon name="back" size={22} /></button>}
+        <a className="brand" href="#/" aria-label={`${BRAND} home`}><span className="logo frost"><Icon name="leaf" size={26} stroke={2} /></span><div><b>{BRAND}</b><small>{TAGLINE}</small></div></a>
+        {isHomeRoute(path) && <button className="circle-btn frost" onClick={() => go('/add')} aria-label="Search foods"><Icon name="search" size={21} /></button>}
+        <button ref={btn} className="circle-btn frost" aria-expanded={open} aria-controls="app-menu" aria-label={open ? 'Close menu' : 'Open menu'} onClick={() => setOpen(!open)}><Icon name={open ? 'x' : 'menu'} size={22} /></button>
         {open && (
-          <nav id="app-menu" ref={panel} className="menu-panel glass" aria-label="Main menu">
-            {MENU.map((m) => <a key={m.to} href={`#${m.to}`} aria-current={m.match(path) ? 'page' : undefined}><Icon name={m.icon} size={20} />{m.label}</a>)}
+          <nav id="app-menu" ref={panel} className="menu-panel frost" aria-label="Main menu">
+            {MENU.map((m) => <a key={m.to} href={`#${m.to}`} aria-current={path === m.to || (m.to === '/' && isHomeRoute(path)) ? 'page' : undefined}><Icon name={m.icon} size={20} />{m.label}</a>)}
             <hr /><button onClick={() => void logout()}><Icon name="out" size={20} />{isDemo ? 'Leave demo' : 'Sign out'}</button>
           </nav>)}
       </header>
       {isDemo && <div className="demo-banner" role="note">Demo · sample account · AI requires a real sign-in</div>}
-      {storageProblem && <Notice kind="warn">{storageProblem === 'unavailable' ? 'This browser is blocking local storage (private mode?), so your diary can’t be kept and won’t come back if you close this tab. Nothing is backed up to the cloud.' : 'Your latest changes couldn’t be saved on this device (storage may be full or blocked). They may be lost when you close this tab; the cloud has no copy of your diary.'}</Notice>}
+      {storageProblem && <Notice kind="warn">{storageProblem === 'unavailable' ? 'This browser is blocking local storage (private mode?), so your diary can’t be kept after you close this tab. Nothing is backed up to the cloud.' : 'Your latest changes couldn’t be saved on this device (storage may be full or blocked). The cloud has no copy of your diary.'}</Notice>}
       <main id="main" tabIndex={-1} style={{ outline: 'none' }}><PageBoundary key={path}><Router /></PageBoundary></main>
-      {!hideDock && (
-        <div className="dock glass" role="group" aria-label="Quick actions">
-          <button className="btn primary" onClick={() => go('/add')}><Icon name="plus" size={18} /> Add Food</button>
-          <button className="btn secondary" onClick={() => go('/scan')}><Icon name="scan" size={18} /> Scan Food</button>
-        </div>)}
+      <nav className="tabbar frost" aria-label="Primary">
+        {TABS.map((t) => <a key={t.id} href={`#${t.to}`} aria-current={tab === t.id ? 'page' : undefined}><Icon name={t.icon} size={22} /><span>{t.label}</span></a>)}
+      </nav>
     </div>
   );
 }
@@ -97,8 +122,8 @@ function Shell() {
 function Gate() {
   const { status, scope } = useAuth(); const { path } = useRoute();
   useEffect(() => { if ((status === 'user' || status === 'demo') && (path === '/login' || path === '/reset')) go('/'); }, [status, path]);
-  if (status === 'loading') return <div className="splash" role="status"><div><div className="spinner" aria-hidden="true" /><p>Loading Nutriora…</p></div></div>;
+  if (status === 'loading') return <div className="splash" role="status"><div><div className="spinner" aria-hidden="true" /><p>Loading {BRAND}…</p></div></div>;
   if (status === 'anon') return path === '/reset' ? <ResetPassword /> : <Login />;
   return <NutriProvider key={scope} scope={scope}><WellnessProvider><Shell /></WellnessProvider></NutriProvider>;
 }
-export function App() { return <AuthProvider><ToastProvider><Gate /></ToastProvider></AuthProvider>; }
+export function App() { return <AuthProvider><ToastProvider><Flora /><Gate /></ToastProvider></AuthProvider>; }

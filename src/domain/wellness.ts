@@ -89,3 +89,11 @@ export function parsePlan(raw: string): DietPlan | null {
   } catch { return null; }
 }
 export const hasMedicalDisclosure = (conditions: string) => /\S/.test(conditions) && !/^(none|no|nil|n\/a|na|-)\.?$/i.test(conditions.trim());
+
+/** Position of a lab value against the range PRINTED on the report. Purely factual; never a judgement or diagnosis. */
+export function rangeStatus(r: Pick<LabRecord, 'value' | 'refLow' | 'refHigh'>): 'below' | 'within' | 'above' | null {
+  if (r.refLow === undefined && r.refHigh === undefined) return null;
+  if (r.refLow !== undefined && r.value < r.refLow) return 'below';
+  if (r.refHigh !== undefined && r.value > r.refHigh) return 'above';
+  return 'within';
+}

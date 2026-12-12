@@ -5,6 +5,7 @@ import { buildIndex, searchFoods } from '../src/data/search';
 import { addDays, computeRecipe, estimateGoals, isHomeRoute, isValidDateKey, makeLog, periodStats, pushTargets, recipeAsFood, referenceTargets, scale, summarizeDays, sumLogs, targetsOn, validateQuantity } from '../src/domain/calc';
 import { NUTRIENT_KEYS } from '../src/domain/nutrients';
 import { num } from '../src/domain/format';
+import { rangeStatus } from '../src/domain/wellness';
 import type { FoodItem, FoodLog, Recipe } from '../src/domain/types';
 
 const roti = CATALOG_BY_ID.get('cat:roti')!;
@@ -123,6 +124,15 @@ describe('goals', () => {
     h = pushTargets(h, { ...a, kcal: 1800 }, '2026-03-20');
     expect(targetsOn(h, '2026-03-15').kcal).toBe(1500);
     expect(targetsOn(h, '2026-03-25').kcal).toBe(1800);
+  });
+});
+
+describe('lab range comparison', () => {
+  it('compares only with the printed range and says nothing without one', () => {
+    expect(rangeStatus({ value: 22, refLow: 30, refHigh: 100 })).toBe('below');
+    expect(rangeStatus({ value: 50, refLow: 30, refHigh: 100 })).toBe('within');
+    expect(rangeStatus({ value: 120, refLow: undefined, refHigh: 100 })).toBe('above');
+    expect(rangeStatus({ value: 5, refLow: undefined, refHigh: undefined })).toBeNull();
   });
 });
 

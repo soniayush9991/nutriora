@@ -7,10 +7,10 @@ import { NUTRIENTS, NUTRIENT_KEYS, type NutrientKey } from '../domain/nutrients'
 import { MEALS, type FoodCategory, type FoodItem, type FoodLog, type MealType, type NutrientMap, type Unit } from '../domain/types';
 import { api, errMsg } from '../store/api';
 import { useNutri } from '../store/local';
-import { ConfirmDialog, Dialog, Empty, Field, Icon, MEAL_LABEL, Notice, Seg, Spinner, suggestedMeal, useToast } from './kit';
+import { CAT_EMOJI, ConfirmDialog, Dialog, Empty, Field, Icon, MEAL_LABEL, Notice, Seg, Spinner, Tabs, suggestedMeal, useToast } from './kit';
 
 const SOURCE_LABEL = { catalog: 'Reference data', off: 'Community data', label: 'Your entry', recipe: 'Recipe' } as const;
-export const SourceBadge = ({ s }: { s: FoodItem['source'] }) => <span className={`pill ${s === 'off' ? 'warn' : s === 'catalog' ? '' : 'berry'}`}>{SOURCE_LABEL[s]}</span>;
+export const SourceBadge = ({ s }: { s: FoodItem['source'] }) => <span className={`pill ${s === 'off' ? 'amber' : s === 'catalog' ? '' : 'berry'}`}>{SOURCE_LABEL[s]}</span>;
 
 /** Rebuild a food from a diary entry's snapshot (keeps historical nutrition) while offering current serving choices. */
 export function foodFromLog(l: FoodLog, current?: FoodItem): FoodItem {
@@ -122,15 +122,19 @@ function NutField({ k, vals, setVals, err }: { k: NutrientKey; vals: Partial<Rec
 }
 
 // ───────── food rows ─────────
+export const foodEmoji = (f: FoodItem) => (f.category ? CAT_EMOJI[f.category] : f.source === 'off' ? '🏷️' : f.source === 'recipe' ? '🍲' : '✍️');
 export function FoodRow({ f, onClick, end }: { f: FoodItem; onClick: () => void; end?: React.ReactNode }) {
-  const kcal = f.per100.kcal;
+  const s0 = f.servings[0]; const per = f.per100.kcal === undefined ? undefined : (f.per100.kcal * s0.amount) / 100;
+  const perLabel = s0.amount === 100 ? `per 100 ${f.unit}` : `per ${s0.label.replace(/^1 /, '').replace(/\s*\(.*\)$/, '')}`;
   return (
-    <li><button className="item-btn" onClick={onClick}>
-      <span className="item-main"><b>{f.name}</b>
-        <span className="small muted">{[f.brand, f.category ? CATEGORY_LABELS[f.category] : null, f.barcode].filter(Boolean).join(' · ') || SOURCE_LABEL[f.source]}</span>
-        <span><SourceBadge s={f.source} /></span></span>
-      <span className="item-end">{kcal === undefined ? '—' : num(kcal)}<small>kcal / 100 {f.unit}</small></span>
-    </button>{end}</li>
+    <li><div className="item-btn glass" style={{ padding: 8, paddingRight: 10 }}>
+      <button onClick={onClick} className="row nowrap grow" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', minHeight: 56, gap: 12 }} aria-label={`${f.name}, ${per === undefined ? 'calories unknown' : `${Math.round(per)} kcal ${perLabel}`}`}>
+        <span className="thumb sm" aria-hidden="true">{foodEmoji(f)}</span>
+        <span className="item-main"><b>{f.name}</b><span className="small muted">{[f.brand, f.category ? CATEGORY_LABELS[f.category] : null, f.barcode].filter(Boolean).join(' · ') || SOURCE_LABEL[f.source]}</span>{f.source !== 'catalog' && <span><SourceBadge s={f.source} /></span>}</span>
+        <span className="item-end small" style={{ fontWeight: 800 }}>{per === undefined ? '—' : `${num(per)} kcal`}<small>{perLabel}</small></span>
+      </button>
+      <button className="icon-btn add" onClick={onClick} aria-label={`Add ${f.name}`}><Icon name="plus" size={18} /></button>
+    </div>{end}</li>
   );
 }
 
@@ -141,9 +145,7 @@ export function FoodPicker({ onPick, initialQuery = '', autoFocus, allowRecipes 
   const { upsertFood } = useNutri(); const toast = useToast();
   return (
     <div className="stack-lg">
-      <div className="seg" role="tablist" aria-label="Search mode">
-        {([['everyday', 'Everyday'], ['brands', 'Brands & imports'], ['mine', 'My foods']] as const).map(([id, l]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{l}</button>)}
-      </div>
+      <Tabs label="Search mode" value={tab} onChange={setTab} options={[{ id: 'everyday', label: 'Everyday' }, { id: 'brands', label: 'Brands & imports' }, { id: 'mine', label: 'My foods' }]} />
       {tab === 'everyday' && <Everyday onPick={onPick} initialQuery={initialQuery} autoFocus={autoFocus} />}
       {tab === 'brands' && <Brands onPick={onPick} onManual={() => setLabel('new')} />}
       {tab === 'mine' && <MyFoods onPick={onPick} allowRecipes={allowRecipes} onRecipes={onRecipes} onEdit={(f) => setLabel(f)} />}
@@ -153,25 +155,39 @@ export function FoodPicker({ onPick, initialQuery = '', autoFocus, allowRecipes 
   );
 }
 
+type Sort = 'relevance' | 'protein' | 'kcal';
 function Everyday({ onPick, initialQuery, autoFocus }: { onPick: (f: FoodItem) => void; initialQuery: string; autoFocus?: boolean }) {
   const { index, state } = useNutri(); const resolve = useResolveFood();
-  const [q, setQ] = useState(initialQuery); const [dq, setDq] = useState(initialQuery); const [cat, setCat] = useState<FoodCategory | 'all'>('all');
+  const [q, setQ] = useState(initialQuery); const [dq, setDq] = useState(initialQuery); const [cat, setCat] = useState<FoodCategory | 'all'>('all'); const [sort, setSort] = useState<Sort>('relevance'); const [sortOpen, setSortOpen] = useState(false);
   const t = useRef<number>();
   useEffect(() => { window.clearTimeout(t.current); t.current = window.setTimeout(() => setDq(q), 60); return () => window.clearTimeout(t.current); }, [q]);
   const saved = useMemo(() => state.savedFoods.filter((f) => dq.trim() && f.name.toLowerCase().includes(dq.trim().toLowerCase())), [state.savedFoods, dq]);
-  const results = useMemo(() => searchFoods(index, dq, cat, 60), [index, dq, cat]);
+  const results = useMemo(() => {
+    const r = searchFoods(index, dq, cat, 80);
+    if (sort === 'protein') return [...r].sort((a, b) => (b.per100.protein ?? -1) - (a.per100.protein ?? -1));
+    if (sort === 'kcal') return [...r].sort((a, b) => (a.per100.kcal ?? 1e9) - (b.per100.kcal ?? 1e9));
+    return r;
+  }, [index, dq, cat, sort]);
   const recents = useMemo(() => { const seen = new Set<string>(); const out: FoodItem[] = []; for (let i = state.logs.length - 1; i >= 0 && out.length < 8; i--) { const id = state.logs[i].foodId; if (seen.has(id)) continue; seen.add(id); const f = resolve(id); if (f) out.push(f); } return out; }, [state.logs, resolve]);
-  const showRecents = !dq.trim() && cat === 'all' && recents.length > 0;
+  const showRecents = !dq.trim() && cat === 'all' && sort === 'relevance' && recents.length > 0;
   const list = showRecents ? recents : [...saved, ...results];
   return (
     <div className="stack-lg">
-      <Field label="Search foods">{(p) => <input {...p} className="input" type="search" autoFocus={autoFocus} placeholder="Try “chapati”, “dahi”, “paneer”" value={q} onChange={(e) => setQ(e.target.value)} />}</Field>
-      <div className="chips" role="group" aria-label="Category filter">
-        {(['all', ...Object.keys(CATEGORY_LABELS)] as (FoodCategory | 'all')[]).map((c) => <button key={c} className="chip" aria-pressed={cat === c} onClick={() => setCat(c)}>{c === 'all' ? 'All' : CATEGORY_LABELS[c]}</button>)}
+      <div className="row nowrap">
+        <label className="input-wrap grow"><span className="sr-only">Search foods</span><Icon name="search" size={20} /><input className="input" type="search" autoFocus={autoFocus} placeholder="Search dal, roti, ingredients…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <button className="icon-btn frost" style={{ width: 50, height: 50 }} onClick={() => setSortOpen(true)} aria-label={`Sort results (now: ${sort})`}><Icon name="sliders" /></button>
       </div>
-      <h3 className="muted small" aria-live="polite">{showRecents ? 'Recently logged' : `${list.length} match${list.length === 1 ? '' : 'es'}`}</h3>
+      <div className="chips" role="group" aria-label="Category filter" style={{ gap: 10 }}>
+        <button className="cat-tile glass" aria-pressed={cat === 'all'} onClick={() => setCat('all')}><span className="em" aria-hidden="true">🍽️</span>All</button>
+        {(Object.keys(CATEGORY_LABELS) as FoodCategory[]).map((c) => <button key={c} className="cat-tile glass" aria-pressed={cat === c} onClick={() => setCat(c)}><span className="em" aria-hidden="true">{CAT_EMOJI[c]}</span>{CATEGORY_LABELS[c]}</button>)}
+      </div>
+      <h3 className="muted small" aria-live="polite">{showRecents ? 'Recently logged' : `${list.length} match${list.length === 1 ? '' : 'es'}${sort !== 'relevance' ? ` · sorted by ${sort === 'protein' ? 'most protein' : 'fewest calories'} per 100 g` : ''}`}</h3>
       <ul className="list">{list.map((f) => <FoodRow key={f.id} f={f} onClick={() => onPick(f)} />)}</ul>
-      {list.length === 0 && <Empty icon="search" title="No matching foods" text="Check the spelling, try a different category, or search Brands & imports." />}
+      {list.length === 0 && <Empty icon="search" title="No matching foods" text="Check the spelling, try another category, or search Brands & imports." />}
+      {sortOpen && <Dialog title="Sort foods" onClose={() => setSortOpen(false)}>
+        {([['relevance', 'Best match'], ['protein', 'Most protein per 100 g'], ['kcal', 'Fewest calories per 100 g']] as [Sort, string][]).map(([id, l]) => <button key={id} className="chip" style={{ width: '100%', justifyContent: 'flex-start', display: 'flex' }} aria-pressed={sort === id} onClick={() => { setSort(id); setSortOpen(false); }}>{l}</button>)}
+        <p className="tiny muted">Foods with no data for the chosen nutrient are listed last.</p>
+      </Dialog>}
     </div>
   );
 }

@@ -1,4 +1,6 @@
-# Nutriora — good food, tracked simply
+# Aahar — your daily nourishment
+
+> Formerly “Nutriora”. The repo and internal storage keys keep the old name so existing data still loads.
 
 India-focused nutrition diary: Indian + international foods, branded products (Open Food Facts), homemade recipes, goals, history/trends, AI meal-photo and voice logging (always review-before-save), plus activity, intake/lab records, diet planner, avatar and portraits.
 
@@ -15,6 +17,7 @@ npm run build && npm start  # production: API serves dist/ on :8787
 | `NUTRIORA_MODEL` | default `claude-sonnet-5-5` |
 | `OPENAI_API_KEY` | portrait image editing (`gpt-image-1`). Without it portraits report "not configured". |
 | `NUTRIORA_DATA` | data dir (default `server/data`: `db.json`, `portraits/`, `outbox.log`) |
+| `API_PORT` | (dev) port Vite proxies `/api` to; default 8787 |
 | `NUTRIORA_DEV_MAIL` | `1` = no email provider; confirm/reset links are written to `outbox.log` **and returned to the UI**. Default on outside production, off in production. |
 
 ## Layout
@@ -30,6 +33,17 @@ npm run build && npm start  # production: API serves dist/ on :8787
 - Activity burn is shown **beside** intake, never added to the calorie target.
 - Goal estimates: adults only (18+), 1,200 kcal floor, "Other" uses a midpoint constant that is explained in the UI.
 - Light theme only (PRD: no dark mode). Desktop gets a two-column layout above 960 px.
+
+## Design (v2 “Aahar” redesign)
+Botanical green with frosted glass everywhere a surface can sit on the backdrop: `.glass` / `.frost` (backdrop blur + saturation, translucent gradient, inner highlight, fine noise grain) over a fixed blurred-leaf layer (`Flora` in `src/ui/kit.tsx`). Five-tab glass bar: Today · Add food · Scan · History · You.
+
+Screens added in the redesign: Your meals, You hub, Profile & goals (allergies, conditions, routine), Daily targets tiles, Inspiration portrait page (variants, regenerate), Connected apps, App settings (reduce motion, export/delete), Help, About, “Saved from Aahar” starter recipes (nutrition computed from catalogue ingredients), and **lab-report upload** (`POST /api/ai/labs`, image or PDF → rows exactly as printed → you review → save).
+
+Deliberate departures from the mockups:
+- **Lab results** show “Below / Within / Above printed range” against the range on *your* report, not “Low / Good”, and there is no AI “key insight” advice — the app must not interpret results.
+- **Connected apps** say “Not yet” instead of “Connect”, and nothing shows as “connected / last synced”: no integration exists, Nike has no public API, and Apple Health / Google Fit aren’t reachable from a web app.
+- **Photos** in the mockups are replaced by emoji tiles and an SVG bowl illustration (no photo assets ship). Drop real images into `public/` to upgrade.
+- The calendar has Goal met / Partial / No log (no red “not met”), keeping wording neutral.
 
 ## Status vs the PRD
 | Verified in a real browser this session | Wiring tested with mocked upstream only | **Not done / needs you** |

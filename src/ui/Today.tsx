@@ -1,69 +1,72 @@
 import { useMemo } from 'react';
 import { anyIncomplete, sumLogs, todayKey } from '../domain/calc';
-import { longDate, num } from '../domain/format';
-import { MACRO_CARDS, NUTRIENT, TODAY_MICROS } from '../domain/nutrients';
+import { num } from '../domain/format';
+import { NUTRIENT, type NutrientKey } from '../domain/nutrients';
 import { MEALS } from '../domain/types';
 import { useNutri } from '../store/local';
-import { Disclaimer, Icon, MEAL_LABEL, NutrientRow, Progress } from './kit';
+import { BowlArt } from './art';
+import { Disclaimer, Icon, MEAL_EMOJI, MEAL_LABEL, NUTRIENT_ICON, Ring } from './kit';
 import { go } from './router';
+
+const MICROS: NutrientKey[] = ['iron', 'calcium', 'vitD', 'vitC'];
+const MACROS: NutrientKey[] = ['protein', 'fat', 'carbs', 'fiber'];
 
 export function Today() {
   const { state, targets } = useNutri(); const today = todayKey();
   const logs = useMemo(() => state.logs.filter((l) => l.date === today), [state.logs, today]);
   const t = useMemo(() => sumLogs(logs), [logs]);
-  const kcal = t.values.kcal; const pct = targets.kcal ? (kcal / targets.kcal) * 100 : 0; const left = targets.kcal - kcal;
+  const kcal = t.values.kcal; const pct = targets.kcal ? (kcal / targets.kcal) * 100 : 0;
   const personalised = !!(state.profile.age && state.profile.heightCm && state.profile.weightKg && state.profile.sex) || state.targetsHistory.length > 0;
-  const incomplete = anyIncomplete(t);
-  const dateText = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const dateText = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+  const name = state.profile.name?.trim().split(' ')[0];
   return (
     <div className="page">
-      <div><div className="eyebrow">Today</div><h1>{dateText}</h1></div>
+      <div className="title-block"><p className="small" style={{ fontWeight: 600 }}>{dateText}{name ? ` · Hi, ${name}` : ''}</p><h1>A little better, every day. <span aria-hidden="true">🌿</span></h1></div>
+      <div className="glass" style={{ overflow: 'hidden', padding: 0 }}><BowlArt /></div>
       <div className="cols">
         <div className="stack-lg">
-          {!personalised && (
-            <section className="glass card tight"><div className="row between"><div className="stack" style={{ gap: 2 }}><h3>Personalise your targets</h3><p className="small muted">Add a few details to estimate daily goals, or keep the general defaults.</p></div><button className="btn primary sm" onClick={() => go('/profile')}>Set up</button></div></section>
-          )}
-          <section className="glass card" aria-labelledby="cal-h">
-            <button className="btn ghost" style={{ display: 'block', textAlign: 'left', padding: 0, minHeight: 0, width: '100%', borderRadius: 16 }} onClick={() => go(`/diary/${today}`)} aria-label="Open today's diary">
-              <div className="stack-lg">
-                <div className="row between"><h2 id="cal-h">Calories</h2><span className="pill">{num(pct)}% of target</span></div>
-                <div className="row between" style={{ alignItems: 'flex-end' }}>
-                  <div><span className="big-num">{num(kcal)}</span><span className="muted"> / {num(targets.kcal)} kcal</span></div>
-                  <span className="small" style={{ fontWeight: 600 }}>{left >= 0 ? `${num(left)} kcal remaining` : `${num(-left)} kcal over target`}</span>
-                </div>
-                <Progress value={kcal} max={targets.kcal} label={`Calories: ${Math.round(pct)}% of target`} />
+          <button className="glass card" style={{ textAlign: 'left', border: '1px solid var(--glass-edge)', color: 'inherit' }} onClick={() => go(`/diary/${today}`)} aria-label="Open today's nutrition details">
+            <div className="row between"><h2>Today’s nutrition</h2><Icon name="chev" size={18} /></div>
+            <div className="row" style={{ gap: 16, alignItems: 'center', justifyContent: 'center' }}>
+              <div className="stack" style={{ alignItems: 'center', gap: 6 }}>
+                <Ring pct={pct} size={112} label={`${Math.round(pct)}% of calorie target`}><b style={{ fontSize: '1.5rem' }}>{Math.round(pct)}%</b></Ring>
+                <span className="small" style={{ fontWeight: 700 }}>{num(kcal)} / {num(targets.kcal)} kcal</span>
               </div>
-            </button>
-          </section>
-          <section aria-label="Macros" className="grid2">
-            {MACRO_CARDS.map((k) => { const n = NUTRIENT[k]; return (
-              <div key={k} className="glass macro-card"><span className="small muted" style={{ fontWeight: 600 }}>{n.name}{t.incomplete[k] ? ' *' : ''}</span>
-                <b className="big-num" style={{ fontSize: '1.5rem' }}>{num(t.values[k])}<span className="small muted" style={{ fontWeight: 500 }}> g</span></b>
-                <span className="tiny muted">goal {num(targets[k])} g</span>
-                <Progress value={t.values[k]} max={targets[k]} label={`${n.name}: ${Math.round(targets[k] ? (t.values[k] / targets[k]) * 100 : 0)}% of target`} cls={k} /></div>); })}
-          </section>
-        </div>
-        <div className="stack-lg">
-          <section className="glass card">
-            <div className="card-head"><h2>Nutrients</h2><button className="btn link" onClick={() => go(`/diary/${today}`)}>All nutrients →</button></div>
-            {TODAY_MICROS.map((k) => <NutrientRow key={k} k={k} value={t.values[k]} target={targets[k]} incomplete={t.incomplete[k]} />)}
-            {incomplete && <p className="tiny muted">* Some logged foods lack data for some nutrients, so those totals may be low. “—” is never counted as zero.</p>}
-          </section>
-          <section className="stack" aria-label="Meals">
-            <h2>Meals</h2>
-            {MEALS.map((m) => {
-              const ml = logs.filter((l) => l.meal === m); const mt = sumLogs(ml);
-              if (!ml.length) return <button key={m} className="dashed item-btn" onClick={() => go(`/add?meal=${m}`)}><span className="item-main"><b>{MEAL_LABEL[m]}</b><span className="small muted">Nothing logged yet · tap to add</span></span><Icon name="plus" /></button>;
-              return (
-                <button key={m} className="glass item-btn" style={{ borderRadius: 24 }} onClick={() => go(`/diary/${today}`)}>
-                  <span className="item-main"><b>{MEAL_LABEL[m]}</b><span className="small muted">{ml.length} item{ml.length > 1 ? 's' : ''} · {ml.map((l) => l.snapshot.name).join(', ')}</span><span className="small">P {num(mt.values.protein)} g · C {num(mt.values.carbs)} g · F {num(mt.values.fat)} g</span></span>
-                  <span className="item-end">{num(mt.values.kcal)}<small>kcal</small></span>
-                </button>);
-            })}
+              <ul className="grow" style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 150 }}>
+                {MACROS.map((k) => { const [ic, col] = NUTRIENT_ICON[k]!; return (
+                  <li key={k} className="row between small"><span className="row nowrap" style={{ gap: 8 }}><span style={{ color: col }}><Icon name={ic} size={17} /></span><b style={{ fontWeight: 600 }}>{NUTRIENT[k].name}{t.incomplete[k] ? ' *' : ''}</b></span><span>{num(t.values[k])} / {num(targets[k])} g</span></li>); })}
+              </ul>
+            </div>
+          </button>
+          {!personalised && (
+            <button className="list-row glass" onClick={() => go('/targets')}><span className="ic"><Icon name="target" size={26} /></span><span className="txt"><b>Personalise your targets</b><span>Add your details or keep the defaults.</span></span><Icon name="chev" size={18} /></button>
+          )}
+          <section className="stack" aria-labelledby="micro-h">
+            <div className="row between"><h2 id="micro-h">Micronutrients</h2><a className="btn link" href={`#/diary/${today}`}>View all <Icon name="arrow" size={16} /></a></div>
+            <div className="grid4">
+              {MICROS.map((k) => { const [ic, col] = NUTRIENT_ICON[k]!; const n = NUTRIENT[k]; return (
+                <div key={k} className="glass tile" style={{ alignItems: 'center', textAlign: 'center', padding: '12px 6px' }}>
+                  <span style={{ color: col }}><Icon name={ic} size={24} /></span>
+                  <b className="small" style={{ fontWeight: 700 }}>{n.short === n.name ? n.name.replace('Vitamin ', 'Vit ') : n.short}{t.incomplete[k] ? ' *' : ''}</b>
+                  <span className="tiny muted">{num(t.values[k])} / {num(targets[k])} {n.unit}</span>
+                </div>); })}
+            </div>
+            {anyIncomplete(t) && <p className="tiny muted">* Some foods you logged have no data for this nutrient, so the total may be low.</p>}
           </section>
         </div>
+        <section className="stack" aria-labelledby="meals-h">
+          <div className="row between"><h2 id="meals-h">Your meals</h2><a className="btn link" href="#/meals">Open <Icon name="arrow" size={16} /></a></div>
+          {MEALS.map((m) => {
+            const ml = logs.filter((l) => l.meal === m); const mk = sumLogs(ml).values.kcal;
+            return (
+              <button key={m} className="item-btn glass" onClick={() => go(ml.length ? `/diary/${today}` : `/add?meal=${m}`)}>
+                <span className="thumb sm" aria-hidden="true">{MEAL_EMOJI[m]}</span>
+                <span className="item-main"><b>{MEAL_LABEL[m]}</b><span className="small muted">{ml.length ? ml.map((l) => l.snapshot.name.split(' (')[0]).join(', ') : 'Nothing logged yet · tap to add'}</span></span>
+                <span className="item-end">{ml.length ? <>{num(mk)}<small>kcal</small></> : <span className="icon-btn add" aria-hidden="true"><Icon name="plus" size={18} /></span>}</span>
+              </button>);
+          })}
+        </section>
       </div>
-      <p className="tiny muted" style={{ textAlign: 'center' }}>{longDate(today) && ''}</p>
       <Disclaimer />
     </div>
   );

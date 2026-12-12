@@ -136,3 +136,29 @@ export async function editPortrait(cfg: AiConfig, image: Buffer, mime: string, d
   if (typeof b64 !== 'string') throw new HttpError(502, 'ai_error', 'The image service returned no picture. Nothing was saved.');
   return { image: b64, mime: 'image/png' };
 }
+
+export interface LabExtract { testName: string; value: number; unit: string; refLow: number | null; refHigh: number | null; date: string | null }
+/** Reads a lab report (image or PDF) and returns rows exactly as printed. No interpretation, flags or advice. */
+export async function extractLabs(cfg: AiConfig, data: string, mediaType: string): Promise<{ items: LabExtract[]; reportDate: string | null }> {
+  const system = `You transcribe laboratory report values for a personal health record. Reply with ONLY JSON:
+{"reportDate": "YYYY-MM-DD"|null, "items": [{"testName": string, "value": number, "unit": string, "refLow": number|null, "refHigh": number|null, "date": "YYYY-MM-DD"|null}]}
+Rules:
+- Copy test names, numeric results, units and reference ranges exactly as printed. Do not convert units.
+- Only include rows with a numeric result. Skip text-only results, headers and comments.
+- If a reference range is "< X" use refLow null, refHigh X; if "> X" use refLow X, refHigh null; if none printed, both null.
+- Never interpret, flag, judge or advise. Never guess values you cannot read; leave them out instead.
+- If the document is not a lab report, return an empty items array.`;
+  const block = mediaType === 'application/pdf'
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
+    : { type: 'image', source: { type: 'base64', media_type: mediaType, data } };
+  const text = await complete(cfg, system, [block, { type: 'text', text: 'Transcribe the numeric results. JSON only.' }], 2500);
+  const j = extractJson(text);
+  const isDate = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+  const fin = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const items = (Array.isArray(j.items) ? j.items : []).slice(0, 40).flatMap((it: any) => {
+    const value = fin(it.value); const testName = String(it.testName ?? '').trim().slice(0, 80); const unit = String(it.unit ?? '').trim().slice(0, 20);
+    if (value === null || !testName) return [];
+    return [{ testName, value, unit, refLow: fin(it.refLow), refHigh: fin(it.refHigh), date: isDate(it.date) ? it.date : null }];
+  });
+  return { items, reportDate: isDate(j.reportDate) ? j.reportDate : null };
+}

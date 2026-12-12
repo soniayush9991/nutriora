@@ -25,6 +25,10 @@ const mock = createServer(async (req, res) => {
       res.end(); return;
     }
     const sys: string = req2.system;
+    if (sys.includes('laboratory report')) {
+      const isPdf = req2.messages[0].content[0].type === 'document';
+      return json(200, { content: [{ type: 'text', text: JSON.stringify({ reportDate: '2026-12-01', items: [{ testName: 'Vitamin D', value: 22, unit: 'ng/mL', refLow: 30, refHigh: 100, date: null }, { testName: 'Remark', value: 'see doctor', unit: '' }, { testName: isPdf ? 'Hb (pdf)' : 'Hb', value: 13.8, unit: 'g/dL', refLow: 13, refHigh: 17, date: 'not-a-date' }] }) }] });
+    }
     const text = sys.includes('spoken food log')
       ? JSON.stringify({ items: [{ phrase: 'two rotis', foodId: 'cat:roti', quantity: 2, servingHint: 'piece', amount: null, meal: null }, { phrase: 'some dal', foodId: 'cat:dal-tadka', quantity: null, amount: null }, { phrase: 'unicorn stew', foodId: 'cat:unicorn', quantity: 1 }] })
       : JSON.stringify({ summary: 'Thali', items: [{ foodId: 'cat:roti', label: 'Roti', amount: 80, confidence: 'high' }, { foodId: 'cat:made-up-id', label: 'Mystery', amount: 99999, confidence: 'weird' }] });
@@ -146,7 +150,7 @@ describe('isolation + validation', () => {
 describe('AI endpoints', () => {
   it('require a real sign-in (demo has no session)', async () => {
     const c = new Client();
-    for (const p of ['/api/ai/meal', '/api/ai/voice', '/api/ai/plan', '/api/ai/portrait']) expect((await c.req('POST', p, {})).status, p).toBe(401);
+    for (const p of ['/api/ai/meal', '/api/ai/voice', '/api/ai/plan', '/api/ai/portrait', '/api/ai/labs']) expect((await c.req('POST', p, {})).status, p).toBe(401);
   });
   it('meal analysis drops invented food ids and clamps portions', async () => {
     mode = 'ok'; const a = await newUser('meal@example.com');
@@ -155,6 +159,19 @@ describe('AI endpoints', () => {
     expect(r.body.items[0]).toMatchObject({ foodId: 'cat:roti', amount: 80, confidence: 'high' });
     expect(r.body.items[1]).toMatchObject({ foodId: null, amount: 3000, confidence: 'low' });
     expect((await a.req('POST', '/api/ai/meal', { image: 'AAAA', mediaType: 'image/gif' })).status).toBe(400);
+  });
+  it('lab report extraction keeps printed values, drops non-numeric rows, accepts PDFs', async () => {
+    mode = 'ok'; const a = await newUser('labs@example.com');
+    const r = await a.req('POST', '/api/ai/labs', { data: 'AAAA', mediaType: 'image/png' });
+    expect(r.status).toBe(200);
+    expect(r.body.reportDate).toBe('2026-12-01');
+    expect(r.body.items).toHaveLength(2);
+    expect(r.body.items[0]).toMatchObject({ testName: 'Vitamin D', value: 22, unit: 'ng/mL', refLow: 30, refHigh: 100 });
+    expect(r.body.items[1].date).toBeNull();
+    const pdf = await a.req('POST', '/api/ai/labs', { data: 'AAAA', mediaType: 'application/pdf' });
+    expect(pdf.body.items[1].testName).toBe('Hb (pdf)');
+    expect((await a.req('POST', '/api/ai/labs', { data: 'AAAA', mediaType: 'text/plain' })).status).toBe(400);
+    expect((await new Client().req('POST', '/api/ai/labs', { data: 'AAAA', mediaType: 'image/png' })).status).toBe(401);
   });
   it('voice parsing never invents matches or quantities', async () => {
     mode = 'ok'; const a = await newUser('voice@example.com');
@@ -192,13 +209,13 @@ describe('portraits', () => {
     expect((await a.req('POST', '/api/ai/portrait', { ...gen, mime: 'image/gif' })).status).toBe(400);
     const g = await a.req('POST', '/api/ai/portrait', gen);
     expect(g.status).toBe(200);
-    expect((await a.req('GET', '/api/portrait')).status).toBe(404); // generating never saves automatically
+    expect((await a.req('GET', '/api/portrait')).status).toBe(204); // generating never saves automatically
     expect((await a.req('PUT', '/api/portrait', { image: g.body.image, mime: g.body.mime })).status).toBe(200);
     expect((await a.req('GET', '/api/portrait')).status).toBe(200);
-    expect((await b.req('GET', '/api/portrait')).status).toBe(404);
+    expect((await b.req('GET', '/api/portrait')).status).toBe(204); // b has none; a's is never visible
     expect((await new Client().req('GET', '/api/portrait')).status).toBe(401);
     await a.req('DELETE', '/api/portrait');
-    expect((await a.req('GET', '/api/portrait')).status).toBe(404);
+    expect((await a.req('GET', '/api/portrait')).status).toBe(204);
   });
 });
 

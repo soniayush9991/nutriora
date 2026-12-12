@@ -5,24 +5,53 @@ import { NUTRIENTS } from '../domain/nutrients';
 import type { FoodItem, Recipe, RecipeIngredient } from '../domain/types';
 import { useNutri } from '../store/local';
 import { FoodPicker, ServingDialog } from './foods';
-import { ConfirmDialog, Dialog, Empty, Field, Icon, MEAL_LABEL, Notice, PageHead, useToast } from './kit';
-import { back, go } from './router';
+import { ConfirmDialog, Dialog, Empty, Field, Icon, MEAL_LABEL, Notice, PageHead, Tabs, useToast } from './kit';
+import { CURATED, recipeEmoji } from '../data/recipes';
+import { go } from './router';
 
 export function RecipeList() {
-  const { state, deleteRecipe, addLogs } = useNutri(); const toast = useToast();
-  const [del, setDel] = useState<Recipe | null>(null); const [logging, setLogging] = useState<Recipe | null>(null);
+  const { state, deleteRecipe, addLogs, saveRecipe, toggleFavorite } = useNutri(); const toast = useToast();
+  const [tab, setTab] = useState<'mine' | 'aahar'>(() => (state.recipes.length ? 'mine' : 'aahar'));
+  const [q, setQ] = useState(''); const [favOnly, setFavOnly] = useState(false);
+  const [del, setDel] = useState<Recipe | null>(null); const [logging, setLogging] = useState<Recipe | null>(null); const [menu, setMenu] = useState<Recipe | null>(null);
+  const source: (Recipe & { emoji?: string; blurb?: string })[] = tab === 'mine' ? state.recipes : CURATED;
+  const list = source.filter((r) => r.name.toLowerCase().includes(q.trim().toLowerCase()) && (!favOnly || state.favorites.includes(r.id)));
   return (
     <div className="page narrow">
-      <PageHead eyebrow="Cooking" title="My recipes" onBack={() => back('/add')} right={state.recipes.length > 0 ? <button className="btn primary sm" onClick={() => go('/recipes/new')}><Icon name="plus" size={16} /> New</button> : undefined} />
-      {state.recipes.length === 0 ? <section className="glass card"><Empty icon="pot" title="Your recipe collection" text="Build homemade dishes from ingredients and get nutrition per portion." action={<button className="btn primary" onClick={() => go('/recipes/new')}>New recipe</button>} /></section> : (
+      <PageHead eyebrow="Food & recipes" title="My recipes" sub="Save your favourite recipes and log them in a tap." />
+      <Tabs label="Recipe collection" value={tab} onChange={setTab} options={[{ id: 'mine', label: 'My recipes', icon: 'bookmark' }, { id: 'aahar', label: 'Saved from Aahar', icon: 'leaf' }]} />
+      <div className="row nowrap">
+        <label className="input-wrap grow"><span className="sr-only">Search recipes</span><Icon name="search" size={20} /><input className="input" type="search" placeholder="Search recipes…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <button className="icon-btn frost" style={{ width: 50, height: 50 }} aria-pressed={favOnly} aria-label={favOnly ? 'Showing favourites only' : 'Show favourites only'} onClick={() => setFavOnly(!favOnly)}><span style={{ color: favOnly ? 'var(--red)' : undefined }}><Icon name="heart" /></span></button>
+      </div>
+      {list.length === 0 ? (
+        <section className="glass card">{tab === 'mine' && state.recipes.length === 0
+          ? <Empty icon="pot" title="Your recipe collection" text="Build homemade dishes from ingredients and get nutrition per portion — or start from one of ours." action={<div className="row" style={{ justifyContent: 'center' }}><button className="btn primary" onClick={() => go('/recipes/new')}>New recipe</button><button className="btn secondary" onClick={() => setTab('aahar')}>Browse Aahar recipes</button></div>} />
+          : <Empty icon="search" title="No matching recipes" text={favOnly ? 'No favourites match. Tap the heart on a recipe to favourite it.' : 'Try another name.'} />}</section>
+      ) : (
         <ul className="list">
-          {state.recipes.map((r) => { const c = computeRecipe(r); return (
-            <li key={r.id} className="glass card tight">
-              <div className="row between nowrap"><div className="item-main"><b>{r.name}</b><span className="small muted">{r.ingredients.length} ingredient{r.ingredients.length === 1 ? '' : 's'} · {r.portions} portion{r.portions === 1 ? '' : 's'} · {c.perPortion.kcal === undefined ? '— kcal' : `${num(c.perPortion.kcal)} kcal`} per portion</span></div>
-                <div className="row nowrap"><button className="icon-btn plain" aria-label={`Edit ${r.name}`} onClick={() => go(`/recipes/${r.id}`)}><Icon name="edit" /></button><button className="icon-btn plain" aria-label={`Delete ${r.name}`} onClick={() => setDel(r)}><Icon name="trash" /></button></div></div>
-              <button className="btn primary block" onClick={() => setLogging(r)}>Log recipe</button>
+          {list.map((r) => { const c = computeRecipe(r); const fav = state.favorites.includes(r.id); return (
+            <li key={r.id} className="glass" style={{ borderRadius: 22, padding: 8, display: 'flex', gap: 12, alignItems: 'center' }}>
+              <button className="thumb lg" onClick={() => setLogging(r)} aria-label={`Log ${r.name}`} style={{ cursor: 'pointer' }}>{r.emoji ?? recipeEmoji(r.name)}</button>
+              <div className="item-main">
+                <b>{r.name}</b>
+                <span className="small">{c.perPortion.kcal === undefined ? '— kcal' : `${num(c.perPortion.kcal)} kcal`} · P {c.perPortion.protein === undefined ? '—' : Math.round(c.perPortion.protein)}g · C {c.perPortion.carbs === undefined ? '—' : Math.round(c.perPortion.carbs)}g · F {c.perPortion.fat === undefined ? '—' : Math.round(c.perPortion.fat)}g</span>
+                <span className="tiny muted">{r.blurb ?? `${r.ingredients.length} ingredient${r.ingredients.length === 1 ? '' : 's'} · ${r.portions} portion${r.portions === 1 ? '' : 's'}`}</span>
+              </div>
+              <div className="stack" style={{ gap: 2 }}>
+                <button className="icon-btn plain" aria-pressed={fav} aria-label={fav ? `Remove ${r.name} from favourites` : `Favourite ${r.name}`} onClick={() => toggleFavorite(r.id)}><span style={{ color: fav ? 'var(--red)' : undefined, display: 'grid' }}><svg width="20" height="20" viewBox="0 0 24 24" fill={fav ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z" /></svg></span></button>
+                <button className="icon-btn plain" aria-label={`More options for ${r.name}`} onClick={() => setMenu(r)}><Icon name="dots" /></button>
+              </div>
             </li>); })}
         </ul>)}
+      <button className="btn outline block" onClick={() => go('/recipes/new')}><Icon name="pot" size={18} /> Create new recipe</button>
+      <p className="tiny muted">Recipe nutrition is the sum of its catalogue ingredients — approximate, and cooking losses aren’t estimated.</p>
+      {menu && <Dialog title={menu.name} onClose={() => setMenu(null)}>
+        <button className="btn primary" onClick={() => { setLogging(menu); setMenu(null); }}>Log this recipe</button>
+        {tab === 'aahar'
+          ? <button className="btn secondary" onClick={() => { const { id: _i, createdAt: _c, updatedAt: _u, ...rest } = menu; const copy = saveRecipe({ name: rest.name, ingredients: rest.ingredients, portions: rest.portions, finishedWeight: rest.finishedWeight }); setMenu(null); toast.show('Copied to My recipes — edit it to match how you cook'); go(`/recipes/${copy.id}`); }}><Icon name="copy" size={18} /> Copy to My recipes & edit</button>
+          : <><button className="btn secondary" onClick={() => go(`/recipes/${menu.id}`)}><Icon name="edit" size={18} /> Edit recipe</button><button className="btn danger-outline" onClick={() => { setDel(menu); setMenu(null); }}><Icon name="trash" size={18} /> Delete recipe</button></>}
+      </Dialog>}
       {del && <ConfirmDialog title="Delete recipe?" body="Previously logged meals keep their original nutrition." confirmLabel="Delete recipe" onClose={() => setDel(null)} onConfirm={() => { deleteRecipe(del.id); setDel(null); toast.show('Recipe deleted'); }} />}
       {logging && (() => { const f = recipeAsFood(logging); return <ServingDialog food={f} onClose={() => setLogging(null)} onSubmit={(c) => { addLogs([makeLog(f, { date: todayKey(), meal: c.meal, servingLabel: c.servingLabel, servingAmount: c.servingAmount, quantity: c.quantity, provenance: 'recipe' })]); toast.show(`Added ${logging.name} to ${MEAL_LABEL[c.meal]}`); setLogging(null); go('/'); }} />; })()}
     </div>
@@ -35,7 +64,7 @@ export function RecipeEditor({ id }: { id?: string }) {
   const [name, setName] = useState(existing?.name ?? ''); const [ings, setIngs] = useState<{ food: FoodItem; amount: string }[]>(existing?.ingredients.map((i) => ({ food: i.food, amount: String(i.amount) })) ?? []);
   const [portions, setPortions] = useState(String(existing?.portions ?? 2)); const [finished, setFinished] = useState(existing?.finishedWeight ? String(existing.finishedWeight) : '');
   const [picking, setPicking] = useState(false); const [touched, setTouched] = useState(false);
-  if (id && !existing) return <div className="page narrow"><PageHead title="Recipe not found" onBack={() => go('/recipes')} /><Empty icon="pot" title="This recipe no longer exists" action={<button className="btn primary" onClick={() => go('/recipes')}>My recipes</button>} /></div>;
+  if (id && !existing) return <div className="page narrow"><PageHead title="Recipe not found" /><Empty icon="pot" title="This recipe no longer exists" action={<button className="btn primary" onClick={() => go('/recipes')}>My recipes</button>} /></div>;
 
   const amounts = ings.map((i) => Number(i.amount)); const p = Number(portions); const fw = finished.trim() === '' ? undefined : Number(finished);
   const errs = { name: name.trim() ? null : 'Give your recipe a name.', ings: ings.length ? null : 'Add at least one ingredient.', amounts: amounts.map((a) => validateQuantity(a)), portions: !Number.isInteger(p) || p < 1 || p > 100 ? 'Enter a whole number of portions (1–100).' : null, finished: fw !== undefined && validateQuantity(fw) ? 'Enter a finished weight greater than 0, or leave it blank.' : null };
@@ -45,7 +74,7 @@ export function RecipeEditor({ id }: { id?: string }) {
   const save = () => { setTouched(true); if (!valid) return; saveRecipe({ id, name: name.trim(), ...draft }); toast.show('Recipe saved'); go('/recipes'); };
   return (
     <div className="page narrow">
-      <PageHead eyebrow="Cooking" title={existing ? 'Edit recipe' : 'New recipe'} onBack={() => go('/recipes')} />
+      <PageHead eyebrow="Food & recipes" title={existing ? 'Edit recipe' : 'New recipe'} />
       <section className="glass card">
         <Field label="Recipe name" error={touched ? errs.name : null}>{(pr) => <input {...pr} className="input" value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <h2>Ingredients</h2>

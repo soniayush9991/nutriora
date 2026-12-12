@@ -66,7 +66,15 @@ export async function savePortrait(image: string, mime: string) { await api('/ap
 export async function deletePortrait() { await api('/api/portrait', { method: 'DELETE' }); }
 export async function fetchPortraitUrl(): Promise<string | null> {
   const r = await fetch('/api/portrait', { credentials: 'same-origin' });
-  if (r.status === 404) return null;
+  if (r.status === 204 || r.status === 404) return null;
   if (!r.ok) throw new ApiError(r.status, 'error', 'Could not load your portrait.');
   return URL.createObjectURL(await r.blob());
+}
+
+export interface LabExtract { testName: string; value: number; unit: string; refLow: number | null; refHigh: number | null; date: string | null }
+export const REPORT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+export async function extractLabReport(file: File, signal?: AbortSignal): Promise<{ items: LabExtract[]; reportDate: string | null }> {
+  if (!REPORT_TYPES.includes(file.type)) throw new ApiError(400, 'bad_file', 'Upload a JPG, PNG, WebP or PDF report.');
+  if (file.size > MAX_IMAGE_BYTES) throw new ApiError(413, 'too_large', 'Reports must be under 10 MB.');
+  return api('/api/ai/labs', { method: 'POST', body: { data: await fileToBase64(file), mediaType: file.type }, signal });
 }

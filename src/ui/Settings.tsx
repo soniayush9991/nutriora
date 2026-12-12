@@ -1,0 +1,72 @@
+import { useState } from 'react';
+import { api, errMsg } from '../store/api';
+import { useAuth } from '../store/auth';
+import { useNutri } from '../store/local';
+import { BRAND, ConfirmDialog, Dialog, Disclaimer, Field, Icon, Notice, PageHead, useToast } from './kit';
+
+export function Settings() {
+  const { state, eraseAll, setSettings } = useNutri(); const { user, isDemo, logout } = useAuth(); const toast = useToast();
+  const [erase, setErase] = useState(false); const [del, setDel] = useState(false);
+  const exportData = async () => {
+    let account: unknown = null; if (!isDemo) { try { account = await api('/api/account/export'); } catch { /* local export still works */ } }
+    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), nutrition: state, account }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'aahar-export.json'; a.click(); URL.revokeObjectURL(a.href);
+  };
+  return (
+    <div className="page narrow">
+      <PageHead eyebrow="Preferences" title="App settings" />
+      <section className="glass card"><h2>Display</h2>
+        <label className="check"><input type="checkbox" checked={!!state.settings.reduceMotion} onChange={(e) => setSettings({ ...state.settings, reduceMotion: e.target.checked })} /><span>Reduce motion<span className="hint" style={{ display: 'block' }}>Stops animations and transitions. Your device’s reduced-motion setting is always respected too.</span></span></label>
+      </section>
+      <section className="glass card"><h2>Your data</h2>
+        <Notice kind="info">Your food diary, profile, targets, saved foods and recipes are stored <b>in this browser only</b>{isDemo ? ' (demo space)' : ''}. Signing in doesn’t sync them to other devices, and clearing browser data erases them. {!isDemo && 'Avatar, activity, intake, lab results, diet plans and portraits are stored in your account.'}</Notice>
+        <button className="btn secondary" onClick={exportData}><Icon name="download" size={18} /> Export my data (JSON)</button>
+        <button className="btn danger-outline" onClick={() => setErase(true)}>Erase diary data on this device</button>
+        {!isDemo && <button className="btn danger-outline" onClick={() => setDel(true)}>Delete my account</button>}
+        <p className="tiny muted">Retention: meal photos are sent to AI for analysis and not kept; voice is turned into text by your browser and never uploaded as audio. Saved portraits, lab results and plans stay until you delete them or your account.</p>
+      </section>
+      <section className="glass card"><h2>Account</h2>{isDemo ? <p className="small muted">You’re exploring the demo — not a real account.</p> : <p className="small">Signed in as <b>{user?.email}</b></p>}<button className="btn secondary" onClick={() => void logout()}><Icon name="out" size={18} /> {isDemo ? 'Leave demo' : 'Sign out'}</button></section>
+      {erase && <ConfirmDialog title="Erase diary data?" body="This removes your diary, saved foods, recipes, profile and targets from this browser. It can’t be undone." confirmLabel="Erase" onClose={() => setErase(false)} onConfirm={() => { eraseAll(); setErase(false); toast.show('Data erased'); }} />}
+      {del && <DeleteAccount onClose={() => setDel(false)} />}
+    </div>
+  );
+}
+function DeleteAccount({ onClose }: { onClose: () => void }) {
+  const { logout } = useAuth(); const [pw, setPw] = useState(''); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  return (
+    <Dialog title="Delete your account?" description="Permanently deletes your account, avatar, portrait, activity, intake, lab results and plans. Diary data in this browser is not touched." onClose={onClose}>
+      <Field label="Confirm your password" error={err}>{(x) => <input {...x} className="input" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />}</Field>
+      <div className="row"><button className="btn secondary grow" onClick={onClose}>Cancel</button><button className="btn danger grow" disabled={busy || !pw} onClick={async () => { setBusy(true); try { await api('/api/account/delete', { method: 'POST', body: { password: pw } }); await logout(); } catch (e) { setErr(errMsg(e)); setBusy(false); } }}>Delete account</button></div>
+    </Dialog>
+  );
+}
+
+const FAQ: [string, string][] = [
+  ['Why do some nutrients show “—”?', 'The food has no data for that nutrient. Aahar never counts missing values as zero, so a day’s total may be marked * as possibly low.'],
+  ['How accurate is photo scanning?', 'It’s an estimate. AI suggests foods and portions; nutrition then comes from the Aahar catalogue. You review and correct everything before it’s added.'],
+  ['Does activity change my calorie target?', 'No. Burned calories are shown beside your intake. Your target already allows for your usual activity level.'],
+  ['Where is my data?', 'Your diary lives in this browser. Account features (activity, labs, plans, avatar, portraits) are stored in your account. You can export or delete both in App settings.'],
+  ['Can Aahar interpret my lab results?', 'No. It stores results exactly as you enter them and compares them only with the range printed on your report. Please discuss results with your doctor.'],
+];
+export function Help() {
+  return (
+    <div className="page narrow">
+      <PageHead eyebrow="Support" title="Help & support" />
+      <div className="stack">{FAQ.map(([q, a]) => <details key={q} className="glass card tight"><summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', fontWeight: 700, cursor: 'pointer' }}>{q}</summary><p className="small">{a}</p></details>)}</div>
+      <Disclaimer />
+    </div>
+  );
+}
+export function About() {
+  return (
+    <div className="page narrow">
+      <PageHead eyebrow="About" title={BRAND} sub="Good food, tracked simply — an India-focused nutrition diary." />
+      <section className="glass card small stack">
+        <p><b>Food data.</b> The everyday catalogue uses approximate reference values compiled in the style of IFCT / USDA FoodData Central. Branded products come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noreferrer">Open Food Facts</a> contributors (ODbL) and may be incomplete.</p>
+        <p><b>AI.</b> Photo, voice, diet-plan and lab-report features use AI and always ask you to review results. Portraits are artistic previews, not predictions.</p>
+        <p><b>Not medical advice.</b> {BRAND} is for general tracking and does not diagnose or treat any condition.</p>
+      </section>
+      <Disclaimer />
+    </div>
+  );
+}

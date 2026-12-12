@@ -51,7 +51,7 @@ export function Diary({ date }: { date: string }) {
                 <ul className="list">
                   {ml.map((l) => (
                     <li key={l.id} className="glass" style={{ borderRadius: 20, padding: 12 }}>
-                      <div className="row between nowrap"><div className="item-main"><b>{l.snapshot.name}</b><span className="small muted">{num(l.quantity)} × {l.servingLabel}</span><span><span className={`pill ${l.provenance === 'photo' ? 'warn' : 'grey'}`}>{PROV[l.provenance]}</span></span></div><div className="item-end">{num(logNutrients(l).kcal)}<small>kcal</small></div></div>
+                      <div className="row between nowrap"><div className="item-main"><b>{l.snapshot.name}</b><span className="small muted">{num(l.quantity)} × {l.servingLabel}</span><span><span className={`pill ${l.provenance === 'photo' ? 'amber' : 'grey'}`}>{PROV[l.provenance]}</span></span></div><div className="item-end">{num(logNutrients(l).kcal)}<small>kcal</small></div></div>
                       <div className="row" style={{ justifyContent: 'flex-end' }}>
                         <button className="icon-btn plain" onClick={() => setEditing(l)} aria-label={`Edit ${l.snapshot.name}`}><Icon name="edit" /></button>
                         <button className="icon-btn plain" onClick={() => del(l)} aria-label={`Delete ${l.snapshot.name}`}><Icon name="trash" /></button>

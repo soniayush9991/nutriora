@@ -40,7 +40,7 @@ export function ReviewPanel({ rows, setRows, kind, confirmLabel, onConfirm }: {
   const dateOk = isValidDateKey(date) && date <= todayKey();
   return (
     <div className="stack-lg">
-      <Notice kind="warn"><b>{kind === 'photo' ? 'AI estimate — not exact.' : 'Please check these matches.'}</b> {kind === 'photo' ? 'Foods and portions are guesses from the photo; nutrition comes from the Nutriora catalogue. Correct anything that looks wrong.' : 'Portions you didn’t say stay blank until you fill them in. Nothing is logged until you confirm.'}</Notice>
+      <Notice kind="warn"><b>{kind === 'photo' ? 'AI estimate — not exact.' : 'Please check these matches.'}</b> {kind === 'photo' ? 'Foods and portions are guesses from the photo; nutrition comes from the Aahar catalogue. Correct anything that looks wrong.' : 'Portions you didn’t say stay blank until you fill them in. Nothing is logged until you confirm.'}</Notice>
       {rows.length === 0 && <Notice kind="info">Nothing was detected. Add items yourself below.</Notice>}
       <ul className="list">
         {rows.map((r, i) => {
@@ -49,7 +49,7 @@ export function ReviewPanel({ rows, setRows, kind, confirmLabel, onConfirm }: {
             <li key={r.key} className="glass card tight" style={{ opacity: r.include ? 1 : 0.6 }}>
               <div className="row between nowrap"><div className="item-main"><b>{food ? food.name : `No match for “${r.label}”`}</b>
                 <span className="small muted">{kind === 'photo' ? 'AI saw' : 'You said'} “{r.label}”{r.componentOf ? ` · part of ${r.componentOf}` : ''}</span>
-                <span className="row" style={{ gap: 6 }}>{r.confidence && <span className={`pill ${r.confidence === 'high' ? '' : r.confidence === 'medium' ? 'warn' : 'berry'}`}>{r.confidence} confidence</span>}{!food && <span className="pill berry">Needs a food</span>}</span></div>
+                <span className="row" style={{ gap: 6 }}>{r.confidence && <span className={`pill ${r.confidence === 'high' ? '' : r.confidence === 'medium' ? 'amber' : 'berry'}`}>{r.confidence} confidence</span>}{!food && <span className="pill berry">Needs a food</span>}</span></div>
                 <label className="check" style={{ flex: 'none' }}><input type="checkbox" checked={r.include} onChange={(e) => patch(r.key, { include: e.target.checked })} /><span>Include</span></label></div>
               <div className="row"><button className="btn secondary sm" onClick={() => setPicker(r.key)}>{food ? 'Change food' : 'Choose food'}</button><button className="btn ghost sm" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}><Icon name="trash" size={16} /> Remove</button></div>
               {food && r.include && (

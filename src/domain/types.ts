@@ -58,6 +58,12 @@ export type Goal = 'maintain' | 'lose' | 'gain' | 'muscle' | 'custom';
 export interface Profile {
   name?: string; age?: number; heightCm?: number; weightKg?: number;
   sex?: Sex; activity?: Activity; diet?: Diet; goal?: Goal;
+  /** free-text description of what the person is aiming for, e.g. "lean, better endurance" */
+  goalNote?: string;
+  allergies?: string;
+  /** self-reported conditions; only used to show "check with a clinician" guidance, never to tailor treatment */
+  conditions?: string;
+  mealsPerDay?: number; snacksPerDay?: number; routineNote?: string;
 }
 export type Targets = Record<NutrientKey, number>;
 export interface TargetsEntry { from: string; targets: Targets } // effective from this date
