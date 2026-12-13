@@ -24,24 +24,25 @@ import { You } from './You';
 import { BRAND, Flora, Icon, Notice, TAGLINE, ToastProvider } from './kit';
 import { back, go, useRoute } from './router';
 
-type Tab = 'today' | 'add' | 'scan' | 'history' | 'you';
+type Tab = 'today' | 'add' | 'scan' | 'grocery' | 'history' | 'you';
 const TABS: { id: Tab; to: string; label: string; icon: string }[] = [
   { id: 'today', to: '/', label: 'Today', icon: 'home' }, { id: 'add', to: '/add', label: 'Add food', icon: 'fork' }, { id: 'scan', to: '/scan', label: 'Scan', icon: 'scan' },
-  { id: 'history', to: '/history', label: 'History', icon: 'chart' }, { id: 'you', to: '/you', label: 'You', icon: 'user' },
+  { id: 'grocery', to: '/agent', label: 'Grocery', icon: 'cart' }, { id: 'history', to: '/history', label: 'History', icon: 'chart' }, { id: 'you', to: '/you', label: 'You', icon: 'user' },
 ];
 function tabFor(path: string): Tab | null {
   if (isHomeRoute(path) || path.startsWith('/meals') || path.startsWith('/diary')) return 'today';
   if (path === '/add' || path === '/voice' || path.startsWith('/recipes')) return 'add';
   if (path === '/scan') return 'scan';
+  if (path.startsWith('/agent')) return 'grocery';
   if (path === '/history' || path === '/plan' || path === '/activity') return 'history';
-  if (['/you', '/profile', '/targets', '/portrait', '/settings', '/connected', '/help', '/about'].includes(path) || path.startsWith('/agent')) return 'you';
+  if (['/you', '/profile', '/targets', '/portrait', '/settings', '/connected', '/help', '/about'].includes(path)) return 'you';
   return null;
 }
-const ROOTS = ['/', '/add', '/scan', '/history', '/you'];
+const ROOTS = ['/', '/add', '/scan', '/agent', '/history', '/you'];
 const MENU: { to: string; label: string; icon: string }[] = [
   { to: '/', label: 'Today', icon: 'home' }, { to: '/meals', label: 'Your meals', icon: 'fork' }, { to: '/history', label: 'History & trends', icon: 'chart' },
   { to: '/add', label: 'Food database', icon: 'search' }, { to: '/recipes', label: 'My recipes', icon: 'pot' }, { to: '/scan', label: 'Scan a meal', icon: 'scan' },
-  { to: '/voice', label: 'Voice food log', icon: 'mic' }, { to: '/agent', label: 'Grocery agent', icon: 'sparkle' }, { to: '/activity', label: 'Physical activity', icon: 'run' }, { to: '/plan', label: 'Diet planner & lab results', icon: 'flask' },
+  { to: '/voice', label: 'Voice food log', icon: 'mic' }, { to: '/agent', label: 'Grocery agent', icon: 'cart' }, { to: '/activity', label: 'Physical activity', icon: 'run' }, { to: '/plan', label: 'Diet planner & lab results', icon: 'flask' },
   { to: '/profile', label: 'Profile & goals', icon: 'user' }, { to: '/connected', label: 'Connected apps', icon: 'link' }, { to: '/settings', label: 'App settings', icon: 'gear' },
 ];
 
@@ -86,6 +87,12 @@ function Router() {
 function Shell() {
   const { path } = useRoute(); const { isDemo, logout } = useAuth(); const { storageProblem, state } = useNutri();
   useEffect(() => { document.documentElement.classList.toggle('reduce-motion', !!state.settings.reduceMotion); }, [state.settings.reduceMotion]);
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => { // the bar grows to two rows with large text, so the page reserves its real height
+    const el = bar.current; if (!el) return;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--tabbar-h', `${el.offsetHeight}px`)); ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [open, setOpen] = useState(false); const btn = useRef<HTMLButtonElement>(null); const panel = useRef<HTMLElement>(null);
   useEffect(() => { setOpen(false); }, [path]);
   useEffect(() => {
@@ -114,8 +121,8 @@ function Shell() {
       {isDemo && <div className="demo-banner" role="note">Demo · sample account · AI requires a real sign-in</div>}
       {storageProblem && <Notice kind="warn">{storageProblem === 'unavailable' ? 'This browser is blocking local storage (private mode?), so your diary can’t be kept after you close this tab. Nothing is backed up to the cloud.' : 'Your latest changes couldn’t be saved on this device (storage may be full or blocked). The cloud has no copy of your diary.'}</Notice>}
       <main id="main" tabIndex={-1} style={{ outline: 'none' }}><PageBoundary key={path}><Router /></PageBoundary></main>
-      <nav className="tabbar frost" aria-label="Primary">
-        {TABS.map((t) => <a key={t.id} href={`#${t.to}`} aria-current={tab === t.id ? 'page' : undefined}><Icon name={t.icon} size={22} /><span>{t.label}</span></a>)}
+      <nav ref={bar} className="tabbar frost" aria-label="Primary">
+        <div className="tabs">{TABS.map((t) => <a key={t.id} href={`#${t.to}`} aria-current={tab === t.id ? 'page' : undefined}><Icon name={t.icon} size={22} /><span>{t.label}</span></a>)}</div>
       </nav>
     </div>
   );
