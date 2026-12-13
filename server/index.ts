@@ -8,6 +8,7 @@ import { mapOffProduct, type OffProduct } from '../src/data/off.ts';
 import { validateActivity, validateIntake, validateLab, validatePlanInput, parsePlan, type SavedPlan } from '../src/domain/wellness.ts';
 import { analyzeMeal, editPortrait, extractLabel, extractLabs, parseVoice, streamPlan, type AiConfig } from './ai.ts';
 import { Store, type UserRec } from './db.ts';
+import { registerAgentRoutes, startScheduler } from './agent.ts';
 import { HttpError, Limiter, parseCookies, readJson, send, type Ctx, type Handler } from './http.ts';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer | string, len: number) => Promise<Buffer>;
@@ -17,7 +18,8 @@ const DAY = 86_400_000;
 
 export interface AppOptions {
   dataDir?: string; devMail?: boolean; production?: boolean; staticDir?: string;
-  signupLimitPerHour?: number; trustProxy?: boolean;
+  signupLimitPerHour?: number; trustProxy?: boolean; agentTickMs?: number;
+  googleClientId?: string; googleClientSecret?: string; googleRedirectUri?: string; googleAuthUrl?: string; googleTokenUrl?: string;
   anthropicKey?: string; anthropicBase?: string; openaiKey?: string; openaiBase?: string; offBase?: string; offSearchBase?: string; model?: string; imageModel?: string;
 }
 
@@ -33,6 +35,13 @@ export function createApp(opts: AppOptions = {}): Server {
     openaiKey: opts.openaiKey ?? process.env.OPENAI_API_KEY, openaiBase: opts.openaiBase ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com',
     model: opts.model ?? process.env.NUTRIORA_MODEL ?? 'claude-sonnet-5-5', imageModel: opts.imageModel ?? process.env.NUTRIORA_IMAGE_MODEL ?? 'gpt-image-1',
   };
+  const google = {
+    clientId: opts.googleClientId ?? process.env.GOOGLE_CLIENT_ID, clientSecret: opts.googleClientSecret ?? process.env.GOOGLE_CLIENT_SECRET,
+    redirectUri: opts.googleRedirectUri ?? process.env.GOOGLE_REDIRECT_URI ?? 'http://localhost:5173/api/auth/google/callback',
+    authUrl: opts.googleAuthUrl ?? 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: opts.googleTokenUrl ?? 'https://oauth2.googleapis.com/token',
+  };
+  const googleReady = !!(google.clientId && google.clientSecret);
+  const oauthStates = new Map<string, { verifier: string; expires: number }>(); // state → PKCE verifier, 10 min
   const store = new Store(join(dataDir, 'db.json'));
   const portraitDir = join(dataDir, 'portraits'); mkdirSync(portraitDir, { recursive: true });
   const db = store.data;
@@ -41,8 +50,12 @@ export function createApp(opts: AppOptions = {}): Server {
   // ── helpers ──
   const secure = production;
   const cookie = (v: string, maxAge: number) => `${COOKIE}=${v}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
-  const publicUser = (u: UserRec) => ({ id: u.id, email: u.email });
+  const publicUser = (u: UserRec) => ({ id: u.id, email: u.email, hasPassword: !!u.passHash, google: !!u.googleSub });
   const hash = async (pw: string, salt: string) => (await scryptAsync(pw, salt, 64)).toString('hex');
+  const passwordMatches = async (u: UserRec, pw: unknown) => {
+    if (typeof pw !== 'string' || !u.passHash) return false;
+    return timingSafeEqual(Buffer.from(await hash(pw, u.salt), 'hex'), Buffer.from(u.passHash, 'hex'));
+  };
   const emailOk = (e: unknown): e is string => typeof e === 'string' && e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
   const pwOk = (p: unknown): p is string => typeof p === 'string' && p.length >= 8 && p.length <= 200;
   function mail(to: string, subject: string, link: string): string | undefined {
@@ -89,7 +102,7 @@ export function createApp(opts: AppOptions = {}): Server {
   };
   const ok = (c: Ctx, body: unknown = { ok: true }, status = 200) => send(c.res, status, body);
 
-  route('GET', '/api/health', (c) => ok(c, { ok: true, ai: !!ai.anthropicKey, portraits: !!ai.openaiKey, google: false }));
+  route('GET', '/api/health', (c) => ok(c, { ok: true, ai: !!ai.anthropicKey, portraits: !!ai.openaiKey, google: googleReady }));
 
   // auth
   route('POST', '/api/auth/signup', async (c) => {
@@ -118,7 +131,8 @@ export function createApp(opts: AppOptions = {}): Server {
     const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
     if (!loginLimit.check(`${c.ip}|${email}`)) throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Please wait a few minutes.');
     const u = db.users.find((x) => x.email === email);
-    const good = u && typeof b.password === 'string' && timingSafeEqual(Buffer.from(await hash(b.password, u.salt), 'hex'), Buffer.from(u.passHash, 'hex'));
+    if (u && !u.passHash && u.googleSub) throw new HttpError(401, 'use_google', 'This account signs in with Google. Use “Continue with Google”, or reset your password to add one.');
+    const good = u && await passwordMatches(u, b.password);
     if (!u || !good) throw new HttpError(401, 'bad_credentials', 'Email or password is incorrect.');
     if (!u.confirmed) throw new HttpError(403, 'unconfirmed', 'Please confirm your email first — check your inbox for the link.');
     startSession(c, u); ok(c, { user: publicUser(u) });
@@ -148,7 +162,45 @@ export function createApp(opts: AppOptions = {}): Server {
     db.sessions = db.sessions.filter((s) => s.userId !== u.id); // sign out everywhere
     store.save(); ok(c, { ok: true });
   });
-  route('GET', '/api/auth/google', (c) => { throw new HttpError(501, 'google_not_configured', 'Google sign-in is not set up for this deployment yet.'); void c; });
+  // Google sign-in: OAuth 2.0 authorization code flow with PKCE + state.
+  const b64url = (buf: Buffer) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const back = (c: Ctx, q: string) => { c.res.writeHead(302, { location: `/#/login?${q}` }); c.res.end(); };
+  route('GET', '/api/auth/google/start', (c) => {
+    if (!googleReady) throw new HttpError(501, 'google_not_configured', 'Google sign-in isn’t set up on this server yet (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are missing).');
+    for (const [k, v] of oauthStates) if (v.expires < Date.now()) oauthStates.delete(k);
+    const state = b64url(randomBytes(24)); const verifier = b64url(randomBytes(32));
+    oauthStates.set(state, { verifier, expires: Date.now() + 10 * 60_000 });
+    const q = new URLSearchParams({ client_id: google.clientId!, redirect_uri: google.redirectUri, response_type: 'code', scope: 'openid email profile', state,
+      code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', prompt: 'select_account' });
+    c.res.writeHead(302, { location: `${google.authUrl}?${q}`, 'set-cookie': `nutriora_oauth=${state}; HttpOnly; SameSite=Lax; Path=/api/auth/google; Max-Age=600${secure ? '; Secure' : ''}` }); c.res.end();
+  });
+  route('GET', '/api/auth/google/callback', async (c) => {
+    const p = c.url.searchParams; const state = p.get('state') ?? ''; const code = p.get('code');
+    const clear = `nutriora_oauth=; HttpOnly; SameSite=Lax; Path=/api/auth/google; Max-Age=0${secure ? '; Secure' : ''}`;
+    if (p.get('error')) { c.res.setHeader('set-cookie', clear); return back(c, 'google=cancelled'); }
+    const saved = oauthStates.get(state); oauthStates.delete(state);
+    if (!googleReady || !code || !saved || saved.expires < Date.now() || parseCookies(c.req.headers.cookie).nutriora_oauth !== state) { c.res.setHeader('set-cookie', clear); return back(c, 'google=error'); }
+    let claims: any;
+    try {
+      const r = await fetch(google.tokenUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ code, client_id: google.clientId!, client_secret: google.clientSecret!, redirect_uri: google.redirectUri, grant_type: 'authorization_code', code_verifier: saved.verifier }) });
+      const j: any = await r.json();
+      if (!r.ok || typeof j.id_token !== 'string') throw new Error('token');
+      // The ID token came straight from Google's token endpoint over TLS with our client secret (OIDC §3.1.3.7), so we validate its claims.
+      claims = JSON.parse(Buffer.from(j.id_token.split('.')[1], 'base64url').toString('utf8'));
+    } catch { c.res.setHeader('set-cookie', clear); return back(c, 'google=error'); }
+    const issOk = claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com';
+    const audOk = claims.aud === google.clientId || (Array.isArray(claims.aud) && claims.aud.includes(google.clientId));
+    if (!issOk || !audOk || !(claims.exp * 1000 > Date.now()) || typeof claims.sub !== 'string' || !emailOk(claims.email) || claims.email_verified !== true) { c.res.setHeader('set-cookie', clear); return back(c, 'google=unverified'); }
+    const email = String(claims.email).toLowerCase();
+    let u = db.users.find((x) => x.googleSub === claims.sub) ?? db.users.find((x) => x.email === email);
+    if (u) { u.googleSub = claims.sub; u.confirmed = true; } // Google verified this email, so linking is safe
+    else { u = { id: randomUUID(), email, salt: randomBytes(16).toString('hex'), passHash: '', confirmed: true, createdAt: new Date().toISOString(), googleSub: claims.sub }; db.users.push(u); }
+    store.save();
+    const raw = randomBytes(32).toString('hex');
+    db.sessions = db.sessions.filter((s) => s.expires > Date.now()); db.sessions.push({ hash: sha(raw), userId: u.id, expires: Date.now() + 30 * DAY }); store.save();
+    c.res.writeHead(302, { location: '/#/', 'set-cookie': [cookie(raw, 30 * 86400), clear] }); c.res.end();
+  });
 
   // account export / deletion
   route('GET', '/api/account/export', (c) => {
@@ -157,10 +209,12 @@ export function createApp(opts: AppOptions = {}): Server {
   });
   route('POST', '/api/account/delete', async (c) => {
     const u = need(c); const b = await readJson(c.req);
-    if (typeof b.password !== 'string' || !timingSafeEqual(Buffer.from(await hash(b.password, u.salt), 'hex'), Buffer.from(u.passHash, 'hex'))) throw new HttpError(403, 'bad_credentials', 'Password is incorrect.');
+    const confirmed = u.passHash ? await passwordMatches(u, b.password) : typeof b.confirmEmail === 'string' && b.confirmEmail.trim().toLowerCase() === u.email;
+    if (!confirmed) throw new HttpError(403, 'bad_credentials', u.passHash ? 'Password is incorrect.' : 'Type your account email to confirm.');
     if (u.portrait) { try { unlinkSync(join(portraitDir, u.portrait.file)); } catch { /* already gone */ } }
     db.users = db.users.filter((x) => x.id !== u.id); db.sessions = db.sessions.filter((s) => s.userId !== u.id); db.tokens = db.tokens.filter((t) => t.userId !== u.id);
     for (const k of ['activities', 'intake', 'labs', 'plans'] as const) (db as any)[k] = (db[k] as any[]).filter((r) => r.userId !== u.id);
+    delete db.agent[u.id];
     store.save(); c.res.setHeader('set-cookie', cookie('', 0)); ok(c);
   });
 
@@ -274,6 +328,10 @@ export function createApp(opts: AppOptions = {}): Server {
     ok(c, await editPortrait(ai, buf, mime, d));
   });
 
+  // Grocery agent (sandbox commerce)
+  registerAgentRoutes({ route, need, readJson, ok, states: db.agent, save: () => store.save() });
+  const stopScheduler = startScheduler(db.agent, () => store.save(), opts.agentTickMs);
+
   // Open Food Facts proxy (public; sets the User-Agent OFF asks for)
   const OFF_FIELDS = 'code,product_name,product_name_en,brands,quantity,serving_size,serving_quantity,nutriments';
   async function off(url: string): Promise<any> {
@@ -319,7 +377,7 @@ export function createApp(opts: AppOptions = {}): Server {
 
   // ── dispatcher ──
   const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2' };
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const ctx: Ctx = { req, res, url, params: {}, ip: req.socket.remoteAddress ?? 'unknown' };
     res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'same-origin'); res.setHeader('x-frame-options', 'DENY');
@@ -350,6 +408,8 @@ export function createApp(opts: AppOptions = {}): Server {
       else { console.error(e); send(res, 500, { error: 'Something went wrong on our side.', code: 'server' }); }
     }
   });
+  server.on('close', stopScheduler);
+  return server;
 }
 
 // run directly

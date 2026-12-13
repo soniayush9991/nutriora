@@ -5,6 +5,7 @@ import { NUTRIENT, type NutrientKey } from '../domain/nutrients';
 import { MEALS } from '../domain/types';
 import { useNutri } from '../store/local';
 import { Carousel, MEAL_PHOTO, PHOTOS, PhotoThumb } from './media';
+import { BriefingCard } from './Agent';
 import { Disclaimer, Icon, MEAL_LABEL, NUTRIENT_ICON, Ring } from './kit';
 import { go } from './router';
 
@@ -38,6 +39,7 @@ export function Today() {
               </ul>
             </div>
           </button>
+          <BriefingCard />
           {!personalised && (
             <button className="list-row glass" onClick={() => go('/targets')}><span className="ic"><Icon name="target" size={26} /></span><span className="txt"><b>Personalise your targets</b><span>Add your details or keep the defaults.</span></span><Icon name="chev" size={18} /></button>
           )}

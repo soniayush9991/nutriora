@@ -5,13 +5,15 @@ India-focused nutrition diary: Indian + international foods, branded products (O
 ```bash
 npm install
 npm run dev                 # web :5173 (Vite) + API :8787 (tsx)
-npm test                    # 42 tests: calculations, OFF mapping, search, auth, isolation, AI wiring (mocked upstreams)
+npm test                    # 69 tests: calculations, OFF mapping, search, auth, isolation, AI wiring (mocked upstreams)
 npm run build && npm start  # production: API serves dist/ on :8787
 ```
 
 | Env var | Purpose |
 |---|---|
 | `ANTHROPIC_API_KEY` | meal photo, voice parsing, diet planner. Without it those features show a clear "not configured" error — nothing is simulated. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | turn on “Continue with Google” (see below) |
+| `GOOGLE_REDIRECT_URI` | default `http://localhost:5173/api/auth/google/callback`; set to your real domain in production |
 | `NUTRIORA_MODEL` | default `claude-sonnet-5-5` |
 | `OPENAI_API_KEY` | portrait image editing (`gpt-image-1`). Without it portraits report "not configured". |
 | `NUTRIORA_DATA` | data dir (default `server/data`: `db.json`, `portraits/`, `outbox.log`) |
@@ -42,6 +44,25 @@ Deliberate departures from the mockups:
 - **Connected apps** say “Not yet” instead of “Connect”, and nothing shows as “connected / last synced”: no integration exists, Nike has no public API, and Apple Health / Google Fit aren’t reachable from a web app.
 - **Photos** in the mockups are replaced by emoji tiles and an SVG bowl illustration (no photo assets ship). Drop real images into `public/` to upgrade.
 - The calendar has Goal met / Partial / No log (no red “not met”), keeping wording neutral.
+
+## Google sign-in setup
+1. In [Google Cloud Console](https://console.cloud.google.com/) → *APIs & Services* → *OAuth consent screen*: create an **External** app (name “Nutriora”, your support email). Scopes: `openid`, `email`, `profile`. While in testing, add your Gmail as a test user.
+2. *Credentials* → *Create credentials* → *OAuth client ID* → **Web application**. Authorised redirect URI: `http://localhost:5173/api/auth/google/callback` (add your production URL later).
+3. Start the app with the two values: `GOOGLE_CLIENT_ID=… GOOGLE_CLIENT_SECRET=… npm run dev`.
+
+The flow is OAuth 2.0 authorization code + PKCE with a one-time `state`. Only verified Google emails are accepted; a Google sign-in with the same email as an existing account links to it.
+
+## Grocery agent (sandbox)
+An autonomous buyer for household staples (`src/domain/agent.ts` engine, `server/agent.ts` service, `src/ui/Agent.tsx` screens):
+- **Preference graph**: hard diet rules (never broken — enforced in candidate filtering and re-checked in tests for every rule × category), soft preferences, budget, delivery slot, weights.
+- **Depletion prediction**: per-staple pace in packs/day; “it ran out” blends observed pace (EWMA 0.4).
+- **Multi-store scoring**: `Score = w1·freshness + w2·price + w3·delivery − w4·carbon` (+ soft bonuses); **basket split** tries every store subset, minimising price + delivery fees − value of quality.
+- **Governance**: Supervised 30% / Semi-autonomous 70% (default) / Autopilot 100%; a 92% confidence gate; new foods always ask; pause, frozen card, per-order cap, monthly cap and weekly budget always win over the mode (and are re-checked at payment).
+- **Checkout**: single-use virtual card number per order, merchant-category allow-list.
+- **Post-order**: status timeline, cold-chain readings, automatic refunds for late deliveries (fee) and missing items, delivered items refill the pantry.
+- **Morning check-up** once a day after 7 am while the server runs; morning briefing on Today; full activity log.
+
+**Everything commercial is simulated**: three sandbox stores with illustrative ₹ prices (`src/data/sandboxStores.ts`), a sandbox card and a sandbox clock (fast-forward controls in the app). Indian quick-commerce apps don’t offer public ordering APIs, and real autonomous payments need a payment partner and RBI e-mandate compliance. Real merchants plug in behind the `Store`/`Product` shape.
 
 ## Food data
 | Source | What | Notes |

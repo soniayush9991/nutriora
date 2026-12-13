@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import type { ActivityRecord, IntakeRecord, LabRecord, SavedPlan } from '../src/domain/wellness.ts';
 import type { Avatar } from '../src/domain/avatar.ts';
+import type { AgentState } from './agent.ts';
 
-export interface UserRec { id: string; email: string; passHash: string; salt: string; confirmed: boolean; createdAt: string; avatar?: Avatar; portrait?: { file: string; mime: string; updatedAt: string } }
+export interface UserRec { id: string; email: string; passHash: string; salt: string; confirmed: boolean; createdAt: string; googleSub?: string; avatar?: Avatar; portrait?: { file: string; mime: string; updatedAt: string } }
 export interface Db {
   users: UserRec[];
   sessions: { hash: string; userId: string; expires: number }[];
@@ -13,8 +14,9 @@ export interface Db {
   intake: (IntakeRecord & { userId: string })[];
   labs: (LabRecord & { userId: string })[];
   plans: (SavedPlan & { userId: string })[];
+  agent: Record<string, AgentState>;
 }
-const empty = (): Db => ({ users: [], sessions: [], tokens: [], activities: [], intake: [], labs: [], plans: [] });
+const empty = (): Db => ({ users: [], sessions: [], tokens: [], activities: [], intake: [], labs: [], plans: [], agent: {} });
 
 export class Store {
   data: Db;

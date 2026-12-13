@@ -25,18 +25,20 @@ export function Settings() {
         {!isDemo && <button className="btn danger-outline" onClick={() => setDel(true)}>Delete my account</button>}
         <p className="tiny muted">Retention: meal photos are sent to AI for analysis and not kept; voice is turned into text by your browser and never uploaded as audio. Saved portraits, lab results and plans stay until you delete them or your account.</p>
       </section>
-      <section className="glass card"><h2>Account</h2>{isDemo ? <p className="small muted">You’re exploring the demo — not a real account.</p> : <p className="small">Signed in as <b>{user?.email}</b></p>}<button className="btn secondary" onClick={() => void logout()}><Icon name="out" size={18} /> {isDemo ? 'Leave demo' : 'Sign out'}</button></section>
+      <section className="glass card"><h2>Account</h2>{isDemo ? <p className="small muted">You’re exploring the demo — not a real account.</p> : <p className="small">Signed in as <b>{user?.email}</b>{user?.google ? ' with Google' : ''}</p>}<button className="btn secondary" onClick={() => void logout()}><Icon name="out" size={18} /> {isDemo ? 'Leave demo' : 'Sign out'}</button></section>
       {erase && <ConfirmDialog title="Erase diary data?" body="This removes your diary, saved foods, recipes, profile and targets from this browser. It can’t be undone." confirmLabel="Erase" onClose={() => setErase(false)} onConfirm={() => { eraseAll(); setErase(false); toast.show('Data erased'); }} />}
       {del && <DeleteAccount onClose={() => setDel(false)} />}
     </div>
   );
 }
 function DeleteAccount({ onClose }: { onClose: () => void }) {
-  const { logout } = useAuth(); const [pw, setPw] = useState(''); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  const { logout, user } = useAuth(); const [pw, setPw] = useState(''); const noPassword = user?.hasPassword === false; const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   return (
     <Dialog title="Delete your account?" description="Permanently deletes your account, avatar, portrait, activity, intake, lab results and plans. Diary data in this browser is not touched." onClose={onClose}>
-      <Field label="Confirm your password" error={err}>{(x) => <input {...x} className="input" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />}</Field>
-      <div className="row"><button className="btn secondary grow" onClick={onClose}>Cancel</button><button className="btn danger grow" disabled={busy || !pw} onClick={async () => { setBusy(true); try { await api('/api/account/delete', { method: 'POST', body: { password: pw } }); await logout(); } catch (e) { setErr(errMsg(e)); setBusy(false); } }}>Delete account</button></div>
+      {noPassword
+        ? <Field label="Type your account email to confirm" error={err}>{(x) => <input {...x} className="input" type="email" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="off" />}</Field>
+        : <Field label="Confirm your password" error={err}>{(x) => <input {...x} className="input" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />}</Field>}
+      <div className="row"><button className="btn secondary grow" onClick={onClose}>Cancel</button><button className="btn danger grow" disabled={busy || !pw} onClick={async () => { setBusy(true); try { await api('/api/account/delete', { method: 'POST', body: noPassword ? { confirmEmail: pw } : { password: pw } }); await logout(); } catch (e) { setErr(errMsg(e)); setBusy(false); } }}>Delete account</button></div>
     </Dialog>
   );
 }

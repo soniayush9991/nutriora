@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from '../store/auth';
 import { NutriProvider, useNutri } from '../store/local';
 import { WellnessProvider } from '../store/wellness';
 import { Activity } from './Activity';
+import { AgentPage } from './Agent';
 import { AddFood } from './Add';
 import { Connected } from './Connected';
 import { Diary } from './Diary';
@@ -33,14 +34,14 @@ function tabFor(path: string): Tab | null {
   if (path === '/add' || path === '/voice' || path.startsWith('/recipes')) return 'add';
   if (path === '/scan') return 'scan';
   if (path === '/history' || path === '/plan' || path === '/activity') return 'history';
-  if (['/you', '/profile', '/targets', '/portrait', '/settings', '/connected', '/help', '/about'].includes(path)) return 'you';
+  if (['/you', '/profile', '/targets', '/portrait', '/settings', '/connected', '/help', '/about'].includes(path) || path.startsWith('/agent')) return 'you';
   return null;
 }
 const ROOTS = ['/', '/add', '/scan', '/history', '/you'];
 const MENU: { to: string; label: string; icon: string }[] = [
   { to: '/', label: 'Today', icon: 'home' }, { to: '/meals', label: 'Your meals', icon: 'fork' }, { to: '/history', label: 'History & trends', icon: 'chart' },
   { to: '/add', label: 'Food database', icon: 'search' }, { to: '/recipes', label: 'My recipes', icon: 'pot' }, { to: '/scan', label: 'Scan a meal', icon: 'scan' },
-  { to: '/voice', label: 'Voice food log', icon: 'mic' }, { to: '/activity', label: 'Physical activity', icon: 'run' }, { to: '/plan', label: 'Diet planner & lab results', icon: 'flask' },
+  { to: '/voice', label: 'Voice food log', icon: 'mic' }, { to: '/agent', label: 'Grocery agent', icon: 'sparkle' }, { to: '/activity', label: 'Physical activity', icon: 'run' }, { to: '/plan', label: 'Diet planner & lab results', icon: 'flask' },
   { to: '/profile', label: 'Profile & goals', icon: 'user' }, { to: '/connected', label: 'Connected apps', icon: 'link' }, { to: '/settings', label: 'App settings', icon: 'gear' },
 ];
 
@@ -75,6 +76,7 @@ function Router() {
     case '/settings': return <Settings />;
     case '/help': return <Help />;
     case '/about': return <About />;
+    case '/agent': case '/agent/pantry': case '/agent/settings': return <AgentPage />;
   }
   if (seg[0] === 'recipes' && seg.length === 2) return <RecipeEditor id={seg[1]} />;
   if (seg[0] === 'diary') { const d = seg[1] ?? todayKey(); return isValidDateKey(d) && d <= todayKey() ? <Diary date={d} /> : <NotFound />; }

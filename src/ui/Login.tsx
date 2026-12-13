@@ -17,6 +17,10 @@ export function Login() {
   useEffect(() => {
     if (!first.current) return; first.current = false;
     const c = params.get('confirmed'); if (c === '1') setMsg({ kind: 'success', text: 'Email confirmed — you can sign in now.' }); else if (c === '0') setMsg({ kind: 'error', text: 'That confirmation link is invalid or has expired. Try signing up again.' });
+    const g = params.get('google');
+    if (g === 'cancelled') setMsg({ kind: 'info', text: 'Google sign-in was cancelled.' });
+    else if (g === 'unverified') setMsg({ kind: 'error', text: 'Google didn’t confirm a verified email for that account, so we couldn’t sign you in.' });
+    else if (g === 'error') setMsg({ kind: 'error', text: 'Google sign-in didn’t complete (the link may have expired). Please try again.' });
   }, [params]);
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const emailErr = touched && !emailOk ? 'Enter a valid email address.' : null;
@@ -33,7 +37,15 @@ export function Login() {
     } catch (err) { setMsg({ kind: 'error', text: err instanceof ApiError && err.code === 'network' ? `${err.message} (Is the ${BRAND} server running?)` : errMsg(err) }); }
     finally { setBusy(false); }
   };
-  const google = async () => { setMsg(null); try { await api('/api/auth/google'); } catch (err) { setMsg({ kind: 'info', text: errMsg(err) }); } };
+  const [gBusy, setGBusy] = useState(false);
+  const google = async () => {
+    setMsg(null); setGBusy(true);
+    try {
+      const h = await api<{ google: boolean }>('/api/health');
+      if (!h.google) { setMsg({ kind: 'info', text: 'Google sign-in isn’t switched on for this server yet. Use email and password for now, or ask the app owner to add Google credentials.' }); setGBusy(false); return; }
+      window.location.href = '/api/auth/google/start'; // full-page redirect to Google; comes back signed in
+    } catch (err) { setMsg({ kind: 'error', text: errMsg(err) }); setGBusy(false); }
+  };
   const title = { signin: 'Welcome back', signup: 'Create your account', forgot: 'Reset your password' }[mode];
   return (
     <main className="login"><div className="login-photo" role="img" aria-label="Sunlit kitchen table with a fresh salad bowl, lemon-mint water and leaves" /><div className="login-inner">
@@ -51,7 +63,7 @@ export function Login() {
           {mode === 'signin' ? <button className="btn link" onClick={() => { setMode('signup'); setMsg(null); }}>Create an account</button> : <button className="btn link" onClick={() => { setMode('signin'); setMsg(null); }}>Back to sign in</button>}
           {mode === 'signin' && <button className="btn link" onClick={() => { setMode('forgot'); setMsg(null); }}>Forgot password?</button>}
         </div>
-        <button className="btn secondary block" type="button" onClick={google}><GoogleMark /> Continue with Google</button>
+        <button className="btn secondary block" type="button" onClick={google} disabled={gBusy}><GoogleMark /> {gBusy ? 'Opening Google…' : 'Continue with Google'}</button>
         <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '2px 0', width: '100%' }} />
         <button className="btn secondary block" type="button" onClick={enterDemo}>Explore the demo <Icon name="arrow" size={18} /></button>
         <p className="tiny muted" style={{ textAlign: 'center' }}>Demo only: {DEMO_EMAIL} · {DEMO_PASSWORD}<br />No real account or AI access. Demo data stays separate.</p>

@@ -28,6 +28,7 @@ export function You() {
         </div>
       </section>
       <div className="stack">
+        <ListRow icon="sparkle" title="Grocery agent" sub="Keeps staples stocked within your rules and budget" href="#/agent" />
         <ListRow icon="target" title="Goals & targets" sub="Calories, macros, and key nutrients" href="#/targets" />
         <ListRow icon="apple" title="Dietary preferences" sub="Veg, non-veg, Jain, allergies" href="#/profile?edit=diet" />
         <ListRow icon="medkit" title="Medical conditions" sub="Shared only to add clinician guidance" href="#/profile?edit=conditions" />

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from './api';
 
-export interface AuthUser { id: string; email: string }
+export interface AuthUser { id: string; email: string; hasPassword?: boolean; google?: boolean }
 type Status = 'loading' | 'anon' | 'user' | 'demo';
 interface AuthCtx {
   status: Status; user: AuthUser | null; isDemo: boolean; scope: string;

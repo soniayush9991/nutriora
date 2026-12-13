@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/index';
 
 // ── mock upstreams (Anthropic, OpenAI images, Open Food Facts) ──
-let mode = 'ok'; let anthropicCalls = 0;
+let mode = 'ok'; let anthropicCalls = 0; let googleMode = 'ok'; let googleEmail = 'Gina@Example.com';
 const mock = createServer(async (req, res) => {
   const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
   const body = Buffer.concat(chunks).toString();
@@ -37,6 +37,13 @@ const mock = createServer(async (req, res) => {
       : JSON.stringify({ summary: 'Thali', items: [{ foodId: 'cat:roti', label: 'Roti', amount: 80, confidence: 'high' }, { foodId: 'cat:made-up-id', label: 'Mystery', amount: 99999, confidence: 'weird' }] });
     return json(200, { content: [{ type: 'text', text }] });
   }
+  if (url.startsWith('/google/token')) {
+    const form = new URLSearchParams(body);
+    if (form.get('code') !== 'good-code' || !form.get('code_verifier') || form.get('client_secret') !== 'gsecret') return json(400, { error: 'invalid_grant' });
+    const claims = { iss: 'https://accounts.google.com', aud: googleMode === 'wrong-aud' ? 'someone-else' : 'gclient', sub: `sub-${googleEmail.toLowerCase()}`, email: googleEmail, email_verified: googleMode !== 'unverified', exp: Math.floor(Date.now() / 1000) + 600 };
+    const enc = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    return json(200, { access_token: 'x', id_token: `${enc({ alg: 'RS256' })}.${enc(claims)}.sig` });
+  }
   if (url.startsWith('/v1/images/edits')) return json(200, { data: [{ b64_json: Buffer.from('PNGDATA').toString('base64') }] });
   if (url.startsWith('/search?')) return json(200, { hits: [{ code: '89010001' }, { code: '89010002' }], page_count: 3 });
   if (url.startsWith('/cgi/search.pl')) return json(200, { products: [{ code: '8901', product_name: 'Test Biscuit', brands: 'Acme', nutriments: { 'energy-kcal_100g': 480, sodium_100g: 0.3 } }] });
@@ -49,7 +56,8 @@ let app: Server; let base = '';
 beforeAll(async () => {
   await new Promise<void>((r) => mock.listen(0, r));
   const m = `http://127.0.0.1:${(mock.address() as AddressInfo).port}`;
-  app = createApp({ dataDir: mkdtempSync(join(tmpdir(), 'nutriora-')), devMail: true, production: false, signupLimitPerHour: 1000, anthropicKey: 'k', anthropicBase: m, openaiKey: 'k', openaiBase: m, offBase: m, offSearchBase: m });
+  app = createApp({ dataDir: mkdtempSync(join(tmpdir(), 'nutriora-')), devMail: true, production: false, signupLimitPerHour: 1000, anthropicKey: 'k', anthropicBase: m, openaiKey: 'k', openaiBase: m, offBase: m, offSearchBase: m,
+    googleClientId: 'gclient', googleClientSecret: 'gsecret', googleRedirectUri: 'http://localhost:5173/api/auth/google/callback', googleAuthUrl: `${m}/google/auth`, googleTokenUrl: `${m}/google/token` });
   await new Promise<void>((r) => app.listen(0, r));
   base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
 });
@@ -106,8 +114,52 @@ describe('accounts', () => {
     expect((await c.req('POST', '/api/auth/login', { email: 'r@example.com', password: 'newpassword1' })).status).toBe(200);
     expect((await c.req('POST', '/api/auth/forgot', { email: 'nobody@example.com' })).status).toBe(200); // generic
   });
-  it('google sign-in reports not configured instead of pretending', async () => {
-    expect((await new Client().req('GET', '/api/auth/google')).status).toBe(501);
+  async function googleStart(c: Client) {
+    const r = await c.req('GET', '/api/auth/google/start');
+    expect(r.status).toBe(302);
+    const loc = new URL(r.headers.get('location')!);
+    const state = loc.searchParams.get('state')!;
+    c.cookie = `nutriora_oauth=${state}`; // browser keeps the state cookie for the callback
+    return { loc, state };
+  }
+  it('google sign-in: PKCE + state, creates a confirmed account and session', async () => {
+    googleMode = 'ok'; const c = new Client();
+    expect((await c.req('GET', '/api/health')).body.google).toBe(true);
+    const { loc, state } = await googleStart(c);
+    expect(loc.searchParams.get('client_id')).toBe('gclient');
+    expect(loc.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(loc.searchParams.get('redirect_uri')).toBe('http://localhost:5173/api/auth/google/callback');
+    const cb = await c.req('GET', `/api/auth/google/callback?code=good-code&state=${state}`);
+    expect(cb.status).toBe(302); expect(cb.headers.get('location')).toBe('/#/');
+    const me = (await c.req('GET', '/api/auth/me')).body.user;
+    expect(me).toMatchObject({ email: 'gina@example.com', hasPassword: false, google: true });
+    // a Google-only account can't be password-signed-in, and gets a helpful message
+    const pw = await new Client().req('POST', '/api/auth/login', { email: 'gina@example.com', password: 'whatever123' });
+    expect(pw.status).toBe(401); expect(pw.body.code).toBe('use_google');
+  });
+  it('google sign-in links to an existing email account instead of duplicating it', async () => {
+    googleMode = 'ok'; const a = await newUser('link@example.com');
+    await a.req('POST', '/api/wellness/labs', { testName: 'Hb', value: 13, unit: 'g/dL', date: '2026-10-01' });
+    googleEmail = 'LINK@example.com';
+    const c = new Client(); const { state } = await googleStart(c);
+    await c.req('GET', `/api/auth/google/callback?code=good-code&state=${state}`);
+    expect((await c.req('GET', '/api/auth/me')).body.user).toMatchObject({ email: 'link@example.com', hasPassword: true, google: true });
+    expect((await c.req('GET', '/api/wellness/labs')).body.items).toHaveLength(1); // same account, same data
+    expect((await c.req('POST', '/api/auth/login', { email: 'link@example.com', password: 'password123' })).status).toBe(200); // password still works
+    googleEmail = 'Gina@Example.com';
+  });
+  it('google sign-in rejects bad state, replayed state, wrong audience and unverified emails', async () => {
+    const c = new Client(); googleMode = 'ok';
+    const { state } = await googleStart(c);
+    expect((await c.req('GET', `/api/auth/google/callback?code=good-code&state=forged`)).headers.get('location')).toBe('/#/login?google=error');
+    expect((await c.req('GET', `/api/auth/google/callback?code=good-code&state=${state}`)).headers.get('location')).toBe('/#/login?google=error'); // state was consumed
+    googleMode = 'wrong-aud'; let s2 = await googleStart(c);
+    expect((await c.req('GET', `/api/auth/google/callback?code=good-code&state=${s2.state}`)).headers.get('location')).toBe('/#/login?google=unverified');
+    googleMode = 'unverified'; s2 = await googleStart(c);
+    expect((await c.req('GET', `/api/auth/google/callback?code=good-code&state=${s2.state}`)).headers.get('location')).toBe('/#/login?google=unverified');
+    s2 = await googleStart(c);
+    expect((await c.req('GET', `/api/auth/google/callback?error=access_denied&state=${s2.state}`)).headers.get('location')).toBe('/#/login?google=cancelled');
+    googleMode = 'ok';
   });
 });
 
@@ -253,5 +305,78 @@ describe('product search + account deletion', () => {
     expect((await a.req('POST', '/api/account/delete', { password: 'wrong' })).status).toBe(403);
     expect((await a.req('POST', '/api/account/delete', { password: 'password123' })).status).toBe(200);
     expect((await a.req('POST', '/api/auth/login', { email: 'del@example.com', password: 'password123' })).status).toBe(401);
+  });
+});
+
+describe('grocery agent (sandbox)', () => {
+  const setup = (c: Client, mode = 'semi', extra: object = {}) => c.req('POST', '/api/agent/setup', {
+    prefs: { mode, rules: ['vegetarian'], weeklyBudget: 5000, autoApproveLimit: 1500, ...extra },
+    staples: [{ category: 'milk', name: 'Milk', dailyUse: 0.5, daysOnHand: 0 }, { category: 'toor', name: 'Toor dal', dailyUse: 0.05, daysOnHand: 1 }, { category: 'rice', name: 'Rice', dailyUse: 0.1, daysOnHand: 30 }],
+    gaps: ['protein'],
+  });
+  it('needs a real account (the demo has none)', async () => {
+    expect((await new Client().req('GET', '/api/agent')).status).toBe(401);
+  });
+  it('supervised setup: plans low staples, executes nothing, never proposes non-vegetarian food', async () => {
+    const a = await newUser('agent-sup@example.com');
+    const r = await setup(a, 'supervised');
+    expect(r.status).toBe(200);
+    expect(r.body.enabled).toBe(true);
+    expect(r.body.orders).toHaveLength(0);
+    const kinds = r.body.pending.map((p: any) => p.pantryId ? r.body.pantry.find((x: any) => x.id === p.pantryId).category : 'discovery');
+    expect(kinds).toEqual(expect.arrayContaining(['milk', 'toor'])); expect(kinds).not.toContain('rice'); // rice has 30 days left
+    for (const p of r.body.pending) for (const o of p.options) expect(o.product.tags).not.toEqual(expect.arrayContaining(['egg']));
+    expect(r.body.briefing).toMatch(/need a quick tap|needs a quick tap/);
+  });
+  it('approve → pays with a single-use sandbox card → tracks delivery → refills the pantry; usual pick is learned', async () => {
+    const a = await newUser('agent-flow@example.com'); const r = await setup(a, 'supervised');
+    const milk = r.body.pending.find((p: any) => p.label === 'Milk');
+    const ap = await a.req('POST', '/api/agent/approve', { ids: [milk.id] });
+    expect(ap.status).toBe(200);
+    const order = ap.body.orders[0];
+    expect(order.cardLast4).toMatch(/^\d{4}$/); expect(order.events[0].text).toMatch(/single-use virtual card/);
+    expect(ap.body.pantry.find((p: any) => p.name === 'Milk').preferredSku).toBe(milk.choice.product.sku);
+    expect(ap.body.spend.week).toBe(order.total);
+    const later = await a.req('POST', '/api/agent/sandbox/advance', { minutes: 400 });
+    const o2 = later.body.orders[0];
+    expect(['delivered', 'resolved']).toContain(o2.status);
+    if (o2.scenario !== 'missing_item') expect(later.body.pantry.find((p: any) => p.name === 'Milk').stockNow).toBeGreaterThan(0);
+    if (o2.scenario !== 'on_time') { expect(o2.refunded).toBeGreaterThan(0); expect(later.body.spend.week).toBe(order.total - o2.refunded); }
+  });
+  it('a frozen card or a pause stops everything, and approvals respect hard caps', async () => {
+    const a = await newUser('agent-stop@example.com'); await setup(a, 'supervised');
+    await a.req('PUT', '/api/agent/wallet', { frozen: true });
+    const st = await a.req('GET', '/api/agent');
+    const fail = await a.req('POST', '/api/agent/approve', { ids: [st.body.pending[0].id] });
+    expect(fail.status).toBe(409); expect(fail.body.code).toBe('card_frozen');
+    await a.req('PUT', '/api/agent/wallet', { frozen: false });
+    const paused = await a.req('PUT', '/api/agent/prefs', { paused: true, mode: 'autopilot' });
+    const run = await a.req('POST', '/api/agent/run', {});
+    expect(run.body.orders).toHaveLength(0); expect(run.body.briefing).toMatch(/paused/i); void paused;
+  });
+  it('validates input and keeps every user’s agent private', async () => {
+    const a = await newUser('agent-a@example.com'); const b = await newUser('agent-b@example.com');
+    await setup(a, 'supervised');
+    expect((await a.req('PUT', '/api/agent/prefs', { mode: 'yolo' })).status).toBe(400);
+    expect((await a.req('PUT', '/api/agent/prefs', { weeklyBudget: 5 })).status).toBe(400);
+    expect((await a.req('POST', '/api/agent/pantry', { category: 'unicorn', dailyUse: 1 })).status).toBe(400);
+    const bv = await b.req('GET', '/api/agent');
+    expect(bv.body.enabled).toBe(false); expect(bv.body.pantry).toHaveLength(0);
+    const aPending = (await a.req('GET', '/api/agent')).body.pending[0].id;
+    expect((await b.req('POST', '/api/agent/approve', { ids: [aPending] })).status).toBe(404);
+  });
+  it('morning check-up runs once a day by itself', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nutriora-sched-'));
+    const app2 = createApp({ dataDir: dir, devMail: true, production: false, signupLimitPerHour: 1000, agentTickMs: 50, offBase: 'http://127.0.0.1:1' });
+    await new Promise<void>((r) => app2.listen(0, r)); const base2 = `http://127.0.0.1:${(app2.address() as AddressInfo).port}`;
+    const prevBase = base; base = base2;
+    try {
+      const a = await newUser('sched@example.com'); await setup(a, 'semi');
+      const t = new Date(); const eight = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1, 8, 0); // tomorrow 8 am, whatever time it is now
+      await a.req('POST', '/api/agent/sandbox/advance', { minutes: Math.ceil((eight.getTime() - t.getTime()) / 60_000) });
+      await new Promise((r) => setTimeout(r, 300));
+      const st = await a.req('GET', '/api/agent');
+      expect(st.body.log.some((l: any) => /Morning run/.test(l.text))).toBe(true);
+    } finally { base = prevBase; app2.close(); }
   });
 });

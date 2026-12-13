@@ -236,3 +236,10 @@ textarea.input { resize: vertical; min-height: 92px; }
 /* ── no visible scrollbars (it's an app); content still scrolls by touch, wheel and keyboard ── */
 html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* ── phones: whole interface 20% smaller (text, spacing, icons together, so proportions stay as designed) ── */
+@media (max-width: 600px) {
+  html { zoom: 0.8; }
+  /* viewport units are scaled by zoom too, so full-height screens compensate */
+  .login, .splash { min-height: calc(100dvh / 0.8); }
+}
