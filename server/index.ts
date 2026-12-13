@@ -414,6 +414,7 @@ export function createApp(opts: AppOptions = {}): Server {
 
 // run directly
 if (process.argv[1]?.endsWith('server/index.ts') || process.argv[1]?.endsWith('server\\index.ts')) {
+  try { process.loadEnvFile('.env'); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; } // optional local settings
   const port = Number(process.env.PORT) || 8787;
   createApp().listen(port, () => console.log(`Nutriora API on :${port}`));
 }

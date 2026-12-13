@@ -48,7 +48,11 @@ Deliberate departures from the mockups:
 ## Google sign-in setup
 1. In [Google Cloud Console](https://console.cloud.google.com/) → *APIs & Services* → *OAuth consent screen*: create an **External** app (name “Nutriora”, your support email). Scopes: `openid`, `email`, `profile`. While in testing, add your Gmail as a test user.
 2. *Credentials* → *Create credentials* → *OAuth client ID* → **Web application**. Authorised redirect URI: `http://localhost:5173/api/auth/google/callback` (add your production URL later).
-3. Start the app with the two values: `GOOGLE_CLIENT_ID=… GOOGLE_CLIENT_SECRET=… npm run dev`.
+3. Put the two values in a file named `.env` in the project folder (it is git-ignored), then run `npm run dev`:
+   ```
+   GOOGLE_CLIENT_ID=
+   GOOGLE_CLIENT_SECRET=
+   ```
 
 The flow is OAuth 2.0 authorization code + PKCE with a one-time `state`. Only verified Google emails are accepted; a Google sign-in with the same email as an existing account links to it.
 
