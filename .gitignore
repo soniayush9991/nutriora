@@ -4,3 +4,4 @@ server/data
 .sp
 *.log
 .env
+.vercel

@@ -194,18 +194,20 @@ export function registerAgentRoutes(o: { route: Route; need: (c: Ctx) => { id: s
   route('POST', '/api/agent/reset', (c) => { const u = need(c); states[u.id] = newAgentState(); save(); ok(c, view(states[u.id])); });
 }
 
-/** Morning check-up: once a day after 7 am (sandbox clock), for every enabled, unpaused agent. Runs while the server is up. */
+/** Morning check-up: once a day after 7 am (sandbox clock), for every enabled, unpaused agent. Also moves orders along. */
+export function tickAgents(states: Record<string, AgentState>): boolean {
+  let changed = false;
+  for (const s of Object.values(states)) {
+    if (!s.enabled) continue;
+    const t = now(s);
+    if (!s.prefs.paused && s.lastRunDay !== dayKey(t) && new Date(t).getHours() >= 7) { run(s, undefined, 'schedule'); changed = true; }
+    else { const before = JSON.stringify(s.orders); refresh(s); if (JSON.stringify(s.orders) !== before) changed = true; }
+  }
+  return changed;
+}
+
+/** Timer for a long-running server. */
 export function startScheduler(states: Record<string, AgentState>, save: () => void, everyMs = 5 * 60_000) {
-  const tick = () => {
-    let changed = false;
-    for (const s of Object.values(states)) {
-      if (!s.enabled) continue;
-      const t = now(s);
-      if (!s.prefs.paused && s.lastRunDay !== dayKey(t) && new Date(t).getHours() >= 7) { run(s, undefined, 'schedule'); changed = true; }
-      else { const before = JSON.stringify(s.orders); refresh(s); if (JSON.stringify(s.orders) !== before) changed = true; }
-    }
-    if (changed) save();
-  };
-  const h = setInterval(tick, everyMs); h.unref?.();
+  const h = setInterval(() => { if (tickAgents(states)) save(); }, everyMs); h.unref?.();
   return () => clearInterval(h);
 }

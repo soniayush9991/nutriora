@@ -5,7 +5,7 @@ India-focused nutrition diary: Indian + international foods, branded products (O
 ```bash
 npm install
 npm run dev                 # web :5173 (Vite) + API :8787 (tsx)
-npm test                    # 69 tests: calculations, OFF mapping, search, auth, isolation, AI wiring (mocked upstreams)
+npm test                    # 77 tests: calculations, OFF mapping, search, auth, isolation, AI wiring (mocked upstreams)
 npm run build && npm start  # production: API serves dist/ on :8787
 ```
 
@@ -67,6 +67,21 @@ An autonomous buyer for household staples (`src/domain/agent.ts` engine, `server
 - **Morning check-up** once a day after 7 am while the server runs; morning briefing on Today; full activity log.
 
 **Everything commercial is simulated**: three sandbox stores with illustrative ₹ prices (`src/data/sandboxStores.ts`), a sandbox card and a sandbox clock (fast-forward controls in the app). Indian quick-commerce apps don’t offer public ordering APIs, and real autonomous payments need a payment partner and RBI e-mandate compliance. Real merchants plug in behind the `Store`/`Product` shape.
+
+## Deploy to Vercel
+The same code runs as a static app plus one serverless function (`server/vercel.ts`), built by `npm run vercel-build` into `.vercel/output`. Data lives in Redis instead of a file.
+
+1. Vercel project → **Storage** → add **Upstash for Redis** (free plan) and connect it to the project. This sets `KV_REST_API_URL` / `KV_REST_API_TOKEN` (the `UPSTASH_REDIS_REST_*` names work too).
+2. **Settings → Environment Variables** (Production): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `CRON_SECRET` (any long random string). Optional: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `NUTRIORA_TZ` (default `Asia/Kolkata`).
+3. In Google Cloud, add `https://<your-domain>/api/auth/google/callback` as a redirect URI. The app uses the project's production domain automatically; set `GOOGLE_REDIRECT_URI` only to override it.
+4. Push to `main` (or redeploy).
+
+Differences from running locally:
+- **Sign-in is Google only.** No email provider is connected, so email sign-up and password reset are turned off.
+- **The grocery agent checks once a day**, around 7 am India time (free-plan schedules can drift up to an hour). Orders update when you open the app.
+- **Uploads are capped at 4.5 MB** by Vercel: photos are shrunk before upload; PDF reports must be under 3 MB.
+- All records are one Redis document with a write lock: fine for personal use, not for heavy traffic.
+- Preview deployments share the production database unless you connect a separate one.
 
 ## Food data
 | Source | What | Notes |

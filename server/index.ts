@@ -1,34 +1,45 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { validateAvatar } from '../src/domain/avatar.ts';
 import { mapOffProduct, type OffProduct } from '../src/data/off.ts';
 import { validateActivity, validateIntake, validateLab, validatePlanInput, parsePlan, type SavedPlan } from '../src/domain/wellness.ts';
 import { analyzeMeal, editPortrait, extractLabel, extractLabs, parseVoice, streamPlan, type AiConfig } from './ai.ts';
-import { Store, type UserRec } from './db.ts';
-import { registerAgentRoutes, startScheduler } from './agent.ts';
-import { HttpError, Limiter, parseCookies, readJson, send, type Ctx, type Handler } from './http.ts';
+import { FileStore, type Db, type Store, type UserRec } from './db.ts';
+import { KvStore, type KvConfig } from './kv.ts';
+import { registerAgentRoutes, startScheduler, tickAgents } from './agent.ts';
+import { HttpError, parseCookies, readJson, send, type Ctx, type Handler } from './http.ts';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer | string, len: number) => Promise<Buffer>;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const COOKIE = 'nutriora_session';
 const DAY = 86_400_000;
+/** GET routes that write, so they need the storage lock. */
+const WRITING_GETS = ['/api/auth/confirm', '/api/auth/google/callback', '/api/agent', '/api/cron/agent'];
+/** A plain object view of whatever `get()` returns right now (each request has its own data). */
+const live = <T extends object>(get: () => T): T => new Proxy({} as T, {
+  get: (_t, k) => (get() as any)[k], set: (_t, k, v) => { (get() as any)[k] = v; return true; }, deleteProperty: (_t, k) => delete (get() as any)[k],
+});
 
 export interface AppOptions {
   dataDir?: string; devMail?: boolean; production?: boolean; staticDir?: string;
   signupLimitPerHour?: number; trustProxy?: boolean; agentTickMs?: number;
   googleClientId?: string; googleClientSecret?: string; googleRedirectUri?: string; googleAuthUrl?: string; googleTokenUrl?: string;
+  /** Serverless hosting: no disk, no timers, data in Redis. */
+  serverless?: boolean; kv?: KvConfig; cronSecret?: string;
   anthropicKey?: string; anthropicBase?: string; openaiKey?: string; openaiBase?: string; offBase?: string; offSearchBase?: string; model?: string; imageModel?: string;
 }
 
-export function createApp(opts: AppOptions = {}): Server {
+export interface Handled { handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>; close: () => void }
+
+export function createHandler(opts: AppOptions = {}): Handled {
   const production = opts.production ?? process.env.NODE_ENV === 'production';
-  const dataDir = resolve(opts.dataDir ?? process.env.NUTRIORA_DATA ?? 'server/data');
+  const serverless = opts.serverless ?? false;
   const trustProxy = opts.trustProxy ?? (process.env.NUTRIORA_TRUST_PROXY ? process.env.NUTRIORA_TRUST_PROXY === '1' : !production);
   const devMail = opts.devMail ?? (process.env.NUTRIORA_DEV_MAIL ? process.env.NUTRIORA_DEV_MAIL === '1' : !production);
-  const staticDir = opts.staticDir ?? (production ? resolve('dist') : undefined);
+  const staticDir = opts.staticDir ?? (production && !serverless ? resolve('dist') : undefined);
   const OFF = opts.offBase ?? 'https://world.openfoodfacts.org';
   const ai: AiConfig = {
     anthropicKey: opts.anthropicKey ?? process.env.ANTHROPIC_API_KEY, anthropicBase: opts.anthropicBase ?? process.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com',
@@ -37,15 +48,18 @@ export function createApp(opts: AppOptions = {}): Server {
   };
   const google = {
     clientId: opts.googleClientId ?? process.env.GOOGLE_CLIENT_ID, clientSecret: opts.googleClientSecret ?? process.env.GOOGLE_CLIENT_SECRET,
-    redirectUri: opts.googleRedirectUri ?? process.env.GOOGLE_REDIRECT_URI ?? 'http://localhost:5173/api/auth/google/callback',
+    redirectUri: opts.googleRedirectUri ?? process.env.GOOGLE_REDIRECT_URI ?? (serverless && process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}/api/auth/google/callback` : 'http://localhost:5173/api/auth/google/callback'),
     authUrl: opts.googleAuthUrl ?? 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: opts.googleTokenUrl ?? 'https://oauth2.googleapis.com/token',
   };
   const googleReady = !!(google.clientId && google.clientSecret);
-  const oauthStates = new Map<string, { verifier: string; expires: number }>(); // state → PKCE verifier, 10 min
-  const store = new Store(join(dataDir, 'db.json'));
-  const portraitDir = join(dataDir, 'portraits'); mkdirSync(portraitDir, { recursive: true });
-  const db = store.data;
-  const loginLimit = new Limiter(10, 15 * 60_000), signupLimit = new Limiter(opts.signupLimitPerHour ?? 10, 60 * 60_000), aiLimit = new Limiter(30, 60 * 60_000), portraitLimit = new Limiter(5, 60 * 60_000);
+  const kv = opts.kv ?? (serverless ? kvFromEnv() : undefined);
+  const storageReady = !serverless || !!kv;
+  const store: Store = kv ? new KvStore(kv) : new FileStore(resolve(opts.dataDir ?? process.env.NUTRIORA_DATA ?? (serverless ? '/tmp/nutriora' : 'server/data')));
+  const db = live<Db>(() => store.data);
+  const cronSecret = opts.cronSecret ?? process.env.CRON_SECRET;
+  const canMail = devMail || !serverless; // serverless has no mail provider wired up yet
+  const HOUR = 60 * 60_000;
+  const limit = (name: string, key: string, max: number, windowMs: number) => store.hit(`${name}:${key}`, max, windowMs);
 
   // ── helpers ──
   const secure = production;
@@ -59,8 +73,7 @@ export function createApp(opts: AppOptions = {}): Server {
   const emailOk = (e: unknown): e is string => typeof e === 'string' && e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
   const pwOk = (p: unknown): p is string => typeof p === 'string' && p.length >= 8 && p.length <= 200;
   function mail(to: string, subject: string, link: string): string | undefined {
-    const line = `${new Date().toISOString()} to=${to} subject="${subject}" link=${link}\n`;
-    appendFileSync(join(dataDir, 'outbox.log'), line);
+    store.log(`${new Date().toISOString()} to=${to} subject="${subject}" link=${link}\n`);
     if (devMail) { console.log(`[dev mail] ${subject} → ${link}`); return link; }
     return undefined; // production: wire SMTP/transactional email here
   }
@@ -102,11 +115,14 @@ export function createApp(opts: AppOptions = {}): Server {
   };
   const ok = (c: Ctx, body: unknown = { ok: true }, status = 200) => send(c.res, status, body);
 
-  route('GET', '/api/health', (c) => ok(c, { ok: true, ai: !!ai.anthropicKey, portraits: !!ai.openaiKey, google: googleReady }));
+  route('GET', '/api/health', (c) => ok(c, { ok: true, storage: storageReady, emailSignup: canMail, ai: !!ai.anthropicKey, portraits: !!ai.openaiKey, google: googleReady }));
+
+  const needMail = () => { if (!canMail) throw new HttpError(501, 'email_not_configured', 'This site can’t send emails yet, so please use “Continue with Google”.'); };
 
   // auth
   route('POST', '/api/auth/signup', async (c) => {
-    if (!signupLimit.check(c.ip)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Please try again later.');
+    needMail();
+    if (!(await limit('signup', c.ip, opts.signupLimitPerHour ?? 10, HOUR))) throw new HttpError(429, 'rate_limited', 'Too many attempts. Please try again later.');
     const b = await readJson(c.req);
     if (!emailOk(b.email)) throw new HttpError(400, 'bad_email', 'Enter a valid email address.');
     if (!pwOk(b.password)) throw new HttpError(400, 'bad_password', 'Password must be at least 8 characters.');
@@ -129,7 +145,7 @@ export function createApp(opts: AppOptions = {}): Server {
   route('POST', '/api/auth/login', async (c) => {
     const b = await readJson(c.req);
     const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
-    if (!loginLimit.check(`${c.ip}|${email}`)) throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Please wait a few minutes.');
+    if (!(await limit('login', `${c.ip}|${email}`, 10, 15 * 60_000))) throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Please wait a few minutes.');
     const u = db.users.find((x) => x.email === email);
     if (u && !u.passHash && u.googleSub) throw new HttpError(401, 'use_google', 'This account signs in with Google. Use “Continue with Google”, or reset your password to add one.');
     const good = u && await passwordMatches(u, b.password);
@@ -144,7 +160,8 @@ export function createApp(opts: AppOptions = {}): Server {
   });
   route('GET', '/api/auth/me', (c) => { const u = sessionUser(c.req); ok(c, { user: u ? publicUser(u) : null }); });
   route('POST', '/api/auth/forgot', async (c) => {
-    if (!signupLimit.check(`f|${c.ip}`)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Please try again later.');
+    needMail();
+    if (!(await limit('forgot', c.ip, opts.signupLimitPerHour ?? 10, HOUR))) throw new HttpError(429, 'rate_limited', 'Too many attempts. Please try again later.');
     const b = await readJson(c.req);
     let devLink: string | undefined;
     if (emailOk(b.email)) {
@@ -165,11 +182,10 @@ export function createApp(opts: AppOptions = {}): Server {
   // Google sign-in: OAuth 2.0 authorization code flow with PKCE + state.
   const b64url = (buf: Buffer) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const back = (c: Ctx, q: string) => { c.res.writeHead(302, { location: `/#/login?${q}` }); c.res.end(); };
-  route('GET', '/api/auth/google/start', (c) => {
+  route('GET', '/api/auth/google/start', async (c) => {
     if (!googleReady) throw new HttpError(501, 'google_not_configured', 'Google sign-in isn’t set up on this server yet (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are missing).');
-    for (const [k, v] of oauthStates) if (v.expires < Date.now()) oauthStates.delete(k);
     const state = b64url(randomBytes(24)); const verifier = b64url(randomBytes(32));
-    oauthStates.set(state, { verifier, expires: Date.now() + 10 * 60_000 });
+    await store.putTemp(`oauth:${state}`, verifier, 10 * 60_000);
     const q = new URLSearchParams({ client_id: google.clientId!, redirect_uri: google.redirectUri, response_type: 'code', scope: 'openid email profile', state,
       code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', prompt: 'select_account' });
     c.res.writeHead(302, { location: `${google.authUrl}?${q}`, 'set-cookie': `nutriora_oauth=${state}; HttpOnly; SameSite=Lax; Path=/api/auth/google; Max-Age=600${secure ? '; Secure' : ''}` }); c.res.end();
@@ -178,12 +194,12 @@ export function createApp(opts: AppOptions = {}): Server {
     const p = c.url.searchParams; const state = p.get('state') ?? ''; const code = p.get('code');
     const clear = `nutriora_oauth=; HttpOnly; SameSite=Lax; Path=/api/auth/google; Max-Age=0${secure ? '; Secure' : ''}`;
     if (p.get('error')) { c.res.setHeader('set-cookie', clear); return back(c, 'google=cancelled'); }
-    const saved = oauthStates.get(state); oauthStates.delete(state);
-    if (!googleReady || !code || !saved || saved.expires < Date.now() || parseCookies(c.req.headers.cookie).nutriora_oauth !== state) { c.res.setHeader('set-cookie', clear); return back(c, 'google=error'); }
+    const saved = await store.takeTemp(`oauth:${state}`);
+    if (!googleReady || !code || !saved || parseCookies(c.req.headers.cookie).nutriora_oauth !== state) { c.res.setHeader('set-cookie', clear); return back(c, 'google=error'); }
     let claims: any;
     try {
       const r = await fetch(google.tokenUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(10_000),
-        body: new URLSearchParams({ code, client_id: google.clientId!, client_secret: google.clientSecret!, redirect_uri: google.redirectUri, grant_type: 'authorization_code', code_verifier: saved.verifier }) });
+        body: new URLSearchParams({ code, client_id: google.clientId!, client_secret: google.clientSecret!, redirect_uri: google.redirectUri, grant_type: 'authorization_code', code_verifier: saved }) });
       const j: any = await r.json();
       if (!r.ok || typeof j.id_token !== 'string') throw new Error('token');
       // The ID token came straight from Google's token endpoint over TLS with our client secret (OIDC §3.1.3.7), so we validate its claims.
@@ -194,7 +210,9 @@ export function createApp(opts: AppOptions = {}): Server {
     if (!issOk || !audOk || !(claims.exp * 1000 > Date.now()) || typeof claims.sub !== 'string' || !emailOk(claims.email) || claims.email_verified !== true) { c.res.setHeader('set-cookie', clear); return back(c, 'google=unverified'); }
     const email = String(claims.email).toLowerCase();
     let u = db.users.find((x) => x.googleSub === claims.sub) ?? db.users.find((x) => x.email === email);
-    if (u) { u.googleSub = claims.sub; u.confirmed = true; } // Google verified this email, so linking is safe
+    // Google verified this email, so linking is safe. A password set on a never-confirmed account could belong to
+    // someone else who registered this address first, so it is dropped rather than switched on.
+    if (u) { if (!u.confirmed) u.passHash = ''; u.googleSub = claims.sub; u.confirmed = true; }
     else { u = { id: randomUUID(), email, salt: randomBytes(16).toString('hex'), passHash: '', confirmed: true, createdAt: new Date().toISOString(), googleSub: claims.sub }; db.users.push(u); }
     store.save();
     const raw = randomBytes(32).toString('hex');
@@ -211,7 +229,7 @@ export function createApp(opts: AppOptions = {}): Server {
     const u = need(c); const b = await readJson(c.req);
     const confirmed = u.passHash ? await passwordMatches(u, b.password) : typeof b.confirmEmail === 'string' && b.confirmEmail.trim().toLowerCase() === u.email;
     if (!confirmed) throw new HttpError(403, 'bad_credentials', u.passHash ? 'Password is incorrect.' : 'Type your account email to confirm.');
-    if (u.portrait) { try { unlinkSync(join(portraitDir, u.portrait.file)); } catch { /* already gone */ } }
+    if (u.portrait) await store.delBlob(u.portrait.file);
     db.users = db.users.filter((x) => x.id !== u.id); db.sessions = db.sessions.filter((s) => s.userId !== u.id); db.tokens = db.tokens.filter((t) => t.userId !== u.id);
     for (const k of ['activities', 'intake', 'labs', 'plans'] as const) (db as any)[k] = (db[k] as any[]).filter((r) => r.userId !== u.id);
     delete db.agent[u.id];
@@ -266,50 +284,51 @@ export function createApp(opts: AppOptions = {}): Server {
     if (buf.length === 0 || buf.length > 10 * 1024 * 1024) throw new HttpError(413, 'too_large', 'Images must be under 10 MB.');
     return { buf, mime: b.mime };
   };
-  route('GET', '/api/portrait', (c) => {
+  route('GET', '/api/portrait', async (c) => {
     const u = need(c);
-    if (!u.portrait) { c.res.writeHead(204, { 'cache-control': 'private, no-store' }); c.res.end(); return; } // none saved: not an error
+    const data = u.portrait ? await store.getBlob(u.portrait.file) : null;
+    if (!u.portrait || !data) { c.res.writeHead(204, { 'cache-control': 'private, no-store' }); c.res.end(); return; } // none saved: not an error
     c.res.writeHead(200, { 'content-type': u.portrait.mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
-    c.res.end(readFileSync(join(portraitDir, u.portrait.file)));
+    c.res.end(data);
   });
   route('PUT', '/api/portrait', async (c) => {
     const u = need(c); const { buf, mime } = decodeImage(await readJson(c.req, 16_000_000));
-    if (u.portrait) { try { unlinkSync(join(portraitDir, u.portrait.file)); } catch { /* ignore */ } }
+    if (u.portrait) await store.delBlob(u.portrait.file);
     const file = `${u.id}-${randomBytes(4).toString('hex')}.${PORTRAIT_TYPES[mime]}`;
-    writeFileSync(join(portraitDir, file), buf); u.portrait = { file, mime, updatedAt: new Date().toISOString() }; store.save(); ok(c);
+    await store.putBlob(file, buf); u.portrait = { file, mime, updatedAt: new Date().toISOString() }; store.save(); ok(c);
   });
-  route('DELETE', '/api/portrait', (c) => {
+  route('DELETE', '/api/portrait', async (c) => {
     const u = need(c);
-    if (u.portrait) { try { unlinkSync(join(portraitDir, u.portrait.file)); } catch { /* ignore */ } delete u.portrait; store.save(); }
+    if (u.portrait) { await store.delBlob(u.portrait.file); delete u.portrait; store.save(); }
     ok(c);
   });
 
   // AI (session required — the demo has none)
-  const aiGuard = (c: Ctx, lim = aiLimit) => { const u = need(c); if (!lim.check(u.id)) throw new HttpError(429, 'rate_limited', 'You have reached the hourly limit for this AI feature.'); return u; };
+  const aiGuard = async (c: Ctx, name = 'ai', max = 30) => { const u = need(c); if (!(await limit(name, u.id, max, HOUR))) throw new HttpError(429, 'rate_limited', 'You have reached the hourly limit for this AI feature.'); return u; };
   route('POST', '/api/ai/meal', async (c) => {
-    aiGuard(c); const b = await readJson(c.req, 8_000_000);
+    await aiGuard(c); const b = await readJson(c.req, 8_000_000);
     if (typeof b.image !== 'string' || !PORTRAIT_TYPES[b.mediaType]) throw new HttpError(400, 'bad_image', 'Use a JPG, PNG or WebP photo.');
     ok(c, await analyzeMeal(ai, b.image, b.mediaType));
   });
   route('POST', '/api/ai/label', async (c) => {
-    aiGuard(c); const b = await readJson(c.req, 8_000_000);
+    await aiGuard(c); const b = await readJson(c.req, 8_000_000);
     if (typeof b.image !== 'string' || !PORTRAIT_TYPES[b.mediaType]) throw new HttpError(400, 'bad_image', 'Use a JPG, PNG or WebP photo of the label.');
     ok(c, await extractLabel(ai, b.image, b.mediaType));
   });
   route('POST', '/api/ai/labs', async (c) => {
-    aiGuard(c); const b = await readJson(c.req, 16_000_000);
+    await aiGuard(c); const b = await readJson(c.req, 16_000_000);
     const okType = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(b.mediaType);
     if (typeof b.data !== 'string' || !okType) throw new HttpError(400, 'bad_file', 'Upload a JPG, PNG, WebP or PDF report.');
     if (Buffer.byteLength(b.data, 'base64') > 10 * 1024 * 1024) throw new HttpError(413, 'too_large', 'Reports must be under 10 MB.');
     ok(c, await extractLabs(ai, b.data, b.mediaType));
   });
   route('POST', '/api/ai/voice', async (c) => {
-    aiGuard(c); const b = await readJson(c.req, 20_000);
+    await aiGuard(c); const b = await readJson(c.req, 20_000);
     if (typeof b.transcript !== 'string' || b.transcript.trim().length < 2) throw new HttpError(400, 'invalid', 'Say or type what you ate first.');
     ok(c, { items: await parseVoice(ai, b.transcript) });
   });
   route('POST', '/api/ai/plan', async (c) => {
-    aiGuard(c); const v = validatePlanInput(await readJson(c.req, 30_000));
+    await aiGuard(c); const v = validatePlanInput(await readJson(c.req, 30_000));
     if (!v.ok) throw new HttpError(400, 'invalid', v.error);
     if (!ai.anthropicKey) throw new HttpError(503, 'ai_not_configured', 'AI features are not configured on this server (no ANTHROPIC_API_KEY).');
     const ctl = new AbortController(); c.req.on('close', () => ctl.abort());
@@ -320,7 +339,7 @@ export function createApp(opts: AppOptions = {}): Server {
     c.res.end();
   });
   route('POST', '/api/ai/portrait', async (c) => {
-    aiGuard(c, portraitLimit); const b = await readJson(c.req, 16_000_000);
+    await aiGuard(c, 'portrait', 5); const b = await readJson(c.req, 16_000_000);
     if (b.adultConsent !== true) throw new HttpError(400, 'consent', 'Please confirm this is your own photo and that you are 18 or older.');
     const d = typeof b.description === 'string' ? b.description.trim() : '';
     if (d.length < 3 || d.length > 300) throw new HttpError(400, 'invalid', 'Describe the look you want in 3–300 characters.');
@@ -329,8 +348,16 @@ export function createApp(opts: AppOptions = {}): Server {
   });
 
   // Grocery agent (sandbox commerce)
-  registerAgentRoutes({ route, need, readJson, ok, states: db.agent, save: () => store.save() });
-  const stopScheduler = startScheduler(db.agent, () => store.save(), opts.agentTickMs);
+  const states = live(() => store.data.agent);
+  registerAgentRoutes({ route, need, readJson, ok, states, save: () => store.save() });
+  // A long-running server has its own timer; serverless hosts call this once a day instead.
+  const stopScheduler = serverless ? () => {} : startScheduler(store.data.agent, () => store.save(), opts.agentTickMs);
+  route('GET', '/api/cron/agent', (c) => {
+    const given = Buffer.from(c.req.headers.authorization ?? ''), want = Buffer.from(`Bearer ${cronSecret}`);
+    if (!cronSecret || given.length !== want.length || !timingSafeEqual(given, want)) throw new HttpError(401, 'forbidden', 'Not allowed.');
+    if (tickAgents(store.data.agent)) store.save();
+    ok(c);
+  });
 
   // Open Food Facts proxy (public; sets the User-Agent OFF asks for)
   const OFF_FIELDS = 'code,product_name,product_name_en,brands,quantity,serving_size,serving_quantity,nutriments';
@@ -377,10 +404,13 @@ export function createApp(opts: AppOptions = {}): Server {
 
   // ── dispatcher ──
   const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2' };
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://x');
-    const ctx: Ctx = { req, res, url, params: {}, ip: req.socket.remoteAddress ?? 'unknown' };
-    res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'same-origin'); res.setHeader('x-frame-options', 'DENY');
+  const fail = (res: ServerResponse, e: unknown) => {
+    if (res.headersSent) { res.end(); return; }
+    if (e instanceof HttpError) send(res, e.status, { error: e.message, code: e.code });
+    else { console.error(e); send(res, 500, { error: 'Something went wrong on our side.', code: 'server' }); }
+  };
+  async function dispatch(ctx: Ctx) {
+    const { req, res, url } = ctx;
     try {
       if (url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') { // CSRF: same-origin only
@@ -402,14 +432,51 @@ export function createApp(opts: AppOptions = {}): Server {
         res.end(readFileSync(p)); return;
       }
       throw new HttpError(404, 'not_found', 'Not found.');
-    } catch (e) {
-      if (res.headersSent) { res.end(); return; }
-      if (e instanceof HttpError) send(res, e.status, { error: e.message, code: e.code });
-      else { console.error(e); send(res, 500, { error: 'Something went wrong on our side.', code: 'server' }); }
+    } catch (e) { fail(res, e); }
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const forwarded = serverless ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : '';
+    const ctx: Ctx = { req, res, url, params: {}, ip: forwarded || req.socket.remoteAddress || 'unknown' };
+    res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'same-origin'); res.setHeader('x-frame-options', 'DENY');
+    const path = url.pathname;
+    // no records needed: health and the food database proxy
+    const stateless = !path.startsWith('/api/') || path === '/api/health' || path.startsWith('/api/off/');
+    if (!storageReady && !stateless) return fail(res, new HttpError(503, 'storage_not_configured', 'This site’s database isn’t connected yet.'));
+    if (!store.remote || stateless) return dispatch(ctx);
+
+    const reading = (req.method === 'GET' || req.method === 'HEAD') && !WRITING_GETS.includes(path);
+    const lock = !reading && !path.startsWith('/api/ai/'); // AI calls are slow and only read
+    // Hold the response until the data is written, so the next request is sure to see it. The plan stream goes straight out.
+    const writeHead = res.writeHead, end = res.end;
+    let head: unknown[] | null = null, tail: unknown[] | null = null;
+    if (path !== '/api/ai/plan') {
+      res.writeHead = ((...a: unknown[]) => { head = a; return res; }) as typeof res.writeHead;
+      res.end = ((...a: unknown[]) => { tail = a; return res; }) as typeof res.end;
     }
-  });
-  server.on('close', stopScheduler);
+    const restore = () => { res.writeHead = writeHead; res.end = end; };
+    try {
+      await store.run(lock, () => dispatch(ctx));
+      restore();
+      if (head) (writeHead as any).apply(res, head);
+      if (tail) (end as any).apply(res, tail);
+    } catch (e) { restore(); res.removeHeader('set-cookie'); fail(res, e); }
+  }
+  return { handle, close: stopScheduler };
+}
+
+export function createApp(opts: AppOptions = {}): Server {
+  const app = createHandler(opts);
+  const server = createServer((req, res) => void app.handle(req, res));
+  server.on('close', app.close);
   return server;
+}
+
+function kvFromEnv(): KvConfig | undefined {
+  const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+  return url && token ? { url, token } : undefined;
 }
 
 // run directly

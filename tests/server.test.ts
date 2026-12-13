@@ -380,3 +380,17 @@ describe('grocery agent (sandbox)', () => {
     } finally { base = prevBase; app2.close(); }
   });
 });
+
+describe('account pre-registration', () => {
+  it('drops a password set on a never-confirmed account when its real owner signs in with Google', async () => {
+    const stranger = new Client();
+    await stranger.req('POST', '/api/auth/signup', { email: 'victim@example.com', password: 'strangers-pass' });
+    googleEmail = 'victim@example.com'; googleMode = 'ok';
+    const owner = new Client();
+    const start = await owner.req('GET', '/api/auth/google/start');
+    const state = new URL(start.headers.get('location')!).searchParams.get('state');
+    owner.cookie = `nutriora_oauth=${state}`;
+    expect((await owner.req('GET', `/api/auth/google/callback?state=${state}&code=good-code`)).headers.get('location')).toBe('/#/');
+    expect((await stranger.req('POST', '/api/auth/login', { email: 'victim@example.com', password: 'strangers-pass' })).status).toBe(401);
+  });
+});

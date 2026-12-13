@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { checkImage, deletePortrait, fetchPortraitUrl, fileToBase64, generatePortrait, savePortrait } from '../ai/client';
+import { checkImage, deletePortrait, fetchPortraitUrl, generatePortrait, prepareImage, savePortrait } from '../ai/client';
 import { errMsg } from '../store/api';
 import { useAuth } from '../store/auth';
 import { ConfirmDialog, Dialog, Icon, Notice, PageHead, Spinner, useToast } from './kit';
@@ -32,7 +32,7 @@ export function PortraitPage() {
     if (!ready || !src) { setPrefsOpen(true); return; }
     setBusy('gen'); setErr(null);
     try { // exactly one request per tap; never retried automatically
-      const r = await generatePortrait(await fileToBase64(src.file), src.file.type, desc.trim());
+      const r = await generatePortrait((await prepareImage(src.file, 1536)).base64, 'image/jpeg', desc.trim());
       const v: Variant = { key: `v${Date.now()}`, src: `data:${r.mime};base64,${r.image}`, image: r.image, mime: r.mime };
       setVariants((xs) => [...xs, v].slice(-6)); setSel(v.key);
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(null); }

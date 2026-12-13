@@ -5,6 +5,7 @@ import { ApiError, api } from '../store/api';
 export interface Detected { foodId: string | null; label: string; amount: number; confidence: 'high' | 'medium' | 'low'; note?: string; componentOf?: string }
 export const ACCEPTED_IMAGES = ['image/jpeg', 'image/png', 'image/webp'];
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_BYTES = 3 * 1024 * 1024;
 
 export function checkImage(file: File): string | null {
   if (!ACCEPTED_IMAGES.includes(file.type)) return 'Please choose a JPG, PNG or WebP image.';
@@ -75,8 +76,11 @@ export interface LabExtract { testName: string; value: number; unit: string; ref
 export const REPORT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 export async function extractLabReport(file: File, signal?: AbortSignal): Promise<{ items: LabExtract[]; reportDate: string | null }> {
   if (!REPORT_TYPES.includes(file.type)) throw new ApiError(400, 'bad_file', 'Upload a JPG, PNG, WebP or PDF report.');
-  if (file.size > MAX_IMAGE_BYTES) throw new ApiError(413, 'too_large', 'Reports must be under 10 MB.');
-  return api('/api/ai/labs', { method: 'POST', body: { data: await fileToBase64(file), mediaType: file.type }, signal });
+  // hosting caps each upload at 4.5 MB: photos are downscaled here, PDFs can only be size-checked
+  const pdf = file.type === 'application/pdf';
+  if (file.size > (pdf ? MAX_PDF_BYTES : MAX_IMAGE_BYTES)) throw new ApiError(413, 'too_large', pdf ? 'PDF reports must be under 3 MB. A photo of the page also works.' : 'Photos must be under 10 MB.');
+  const data = pdf ? await fileToBase64(file) : (await prepareImage(file, 2200)).base64;
+  return api('/api/ai/labs', { method: 'POST', body: { data, mediaType: pdf ? file.type : 'image/jpeg' }, signal });
 }
 
 export interface LabelRead { productName: string | null; brand: string | null; barcode: string | null; unit: 'g' | 'ml'; basisAmount: number; servingSize: number | null; nutrients: Partial<Record<string, number>>; notes: string[] }

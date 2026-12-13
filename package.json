@@ -9,7 +9,8 @@
     "api": "tsx server/index.ts",
     "build": "tsc --noEmit && vite build",
     "start": "NODE_ENV=production tsx server/index.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "vercel-build": "node scripts/vercel-build.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -21,6 +22,7 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^9.0.0",
+    "esbuild": "^0.21.5",
     "tsx": "^4.19.0",
     "typescript": "^5.5.4",
     "vite": "^5.4.0",
